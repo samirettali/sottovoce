@@ -178,27 +178,32 @@ private struct VocabularyBoost {
         )
     }
 
-    /// The library's defaults are tuned for long lists of distinctive names
-    /// (drug names, earnings calls). Its "spotter rescue" pass then replaces
-    /// a word on acoustic evidence alone, with no string-similarity floor
-    /// (`defaultSpotterRescueMinSimilarity` is 0), and its own notes call it
-    /// the dominant source of over-firing on short keyword lists: with the
-    /// single keyword "Hammerspoon" it rewrote a clearly spoken "Bitwarden".
-    /// These are the short-vocab values the library recommends: the rescue
-    /// keeps recovering a mangled name that still resembles the keyword, and
-    /// short terms get a tapered boost so they can't beat a correct word.
+    /// The library's defaults are tuned for long lists of distinctive English
+    /// names (drug names, earnings calls); here the list is short and the
+    /// speech is Italian, so a common word can sit acoustically close to a
+    /// keyword. Two things over-fired:
+    /// - the "spotter rescue" pass, which replaces a word on acoustic
+    ///   evidence alone (its own notes call it the dominant source of
+    ///   over-firing on short lists): "quindi" → "Linkding", "potrebbe" →
+    ///   "Parakeet". Off.
+    /// - the 0.50 string-similarity gate: "parole" / "Parakeet" scores
+    ///   exactly 0.50. Similarity is normalised Levenshtein, and the misses
+    ///   worth fixing all sit at 0.73 or above (beatwarden/Bitwarden 0.80,
+    ///   herd/herdr 0.80, gitab/GitLab 0.83, linkedin/linkding 0.75,
+    ///   parakit/Parakeet 0.75, hammersbone/Hammerspoon 0.73), while the
+    ///   false positives seen were at 0.50 or below. `minSimilarity` sits
+    ///   between the two groups.
+    /// Short terms also get a tapered boost so they can't beat a correct word.
     private static let rescorerConfig = VocabularyRescorer.Config(
         shortTermCbwTaperPivot: 5,
         shortTermCbwTaperExponent: 2.0,
-        spotterRescueMinSimilarity: 0.30,
-        spotterRescueMultiWordMinSimilarity: 0.50
+        spotterRescueEnabled: false
     )
+    private static let minSimilarity: Float = 0.70
 
     func rescore(_ transcript: String, timings: [TokenTiming], samples: [Float]) async throws -> String {
         let spotted = try await spotter.spotKeywordsWithLogProbs(audioSamples: samples, customVocabulary: vocabulary)
         guard !spotted.logProbs.isEmpty else { return transcript }
-        // Thresholds tighten with the list's size: a long list has more
-        // near-misses to fire on.
         let config = ContextBiasingConstants.rescorerConfig(forVocabSize: vocabulary.terms.count)
         let output = rescorer.ctcTokenRescore(
             transcript: transcript,
@@ -206,7 +211,7 @@ private struct VocabularyBoost {
             logProbs: spotted.logProbs,
             frameDuration: spotted.frameDuration,
             cbw: config.cbw,
-            minSimilarity: config.minSimilarity
+            minSimilarity: max(config.minSimilarity, Self.minSimilarity)
         )
         // One line per decision, so a keyword that never fires can be read
         // off `log stream --predicate 'process == "Sottovoce"'`.
