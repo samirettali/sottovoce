@@ -208,6 +208,14 @@ private struct VocabularyBoost {
             cbw: config.cbw,
             minSimilarity: config.minSimilarity
         )
+        // One line per decision, so a keyword that never fires can be read
+        // off `log stream --predicate 'process == "Sottovoce"'`.
+        for candidate in output.replacements {
+            NSLog("Keyword boost: '%@' (%.2f) → '%@' (%.2f) %@: %@",
+                  candidate.originalWord, candidate.originalScore,
+                  candidate.replacementWord ?? "-", candidate.replacementScore ?? 0,
+                  candidate.shouldReplace ? "replaced" : "kept", candidate.reason)
+        }
         return output.text
     }
 }
