@@ -119,14 +119,18 @@ shows the current mode.
       models; a changed list rebuilds it on the next dictation. Thresholds
       come from `ContextBiasingConstants.rescorerConfig(forVocabSize:)`,
       which tightens as the list grows.
-    - **The library defaults over-fire on short lists.** Its "spotter
-      rescue" replaces a word on acoustic evidence alone, with no
-      string-similarity floor; with the single keyword "Hammerspoon" it
-      rewrote a clearly spoken "Bitwarden". `VocabularyBoost.rescorerConfig`
-      applies the short-vocab values the library's own notes recommend
-      (cbw taper pivot 5 / exponent 2, rescue floors 0.30 single-word / 0.50
-      multi-word). A name the TDT mangled still gets recovered as long as
-      it resembles the keyword; an unrelated word no longer does.
+    - **The library defaults over-fire on short lists of English names in
+      Italian speech.** Its "spotter rescue" replaces a word on acoustic
+      evidence alone, with no string-similarity floor: "Bitwarden" came
+      out as "Hammerspoon", "quindi" as "Linkding", "potrebbe" as
+      "Parakeet". Even with the rescue floored at 0.30 (the library's
+      short-vocab advice) those kept coming, so it is off. Its 0.50
+      similarity gate let "parole" → "Parakeet" through at exactly 0.50.
+      Similarity is normalised Levenshtein; the misses worth fixing
+      (beatwarden, herd, gitab, linkedin, parakit, hammersbone) all score
+      0.73 or above, the false positives 0.50 or below, so
+      `VocabularyBoost.minSimilarity` is 0.70. Short terms also get the
+      cbw taper (pivot 5 / exponent 2) so they can't beat a correct word.
     - The context prompt still doesn't apply.
   - `TranscriptionProvider.requiresAPIKey` gates the Keychain check in
     `AppState.startSession` and the first-run "open Settings" nudge.
