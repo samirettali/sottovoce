@@ -30,30 +30,45 @@ struct VocabularySettingsView: View {
         }
     }
 
+    /// A binding by id rather than `ForEach($rules)`: the index binding that
+    /// gives out kept pointing at `rules[i]` after the row was removed, and
+    /// the text field still committing its value on the way out read past
+    /// the end (crash 2026-09-07). A write to a rule that is gone is dropped.
+    private func binding(for id: UUID) -> Binding<VocabularyRule> {
+        Binding(
+            get: { rules.first { $0.id == id } ?? VocabularyRule(id: id) },
+            set: { updated in
+                guard let index = rules.firstIndex(where: { $0.id == id }) else { return }
+                rules[index] = updated
+            }
+        )
+    }
+
     private var rulesSection: some View {
         Section {
-            ForEach($rules) { $rule in
+            ForEach(rules) { current in
+                let rule = binding(for: current.id)
                 HStack(alignment: .firstTextBaseline) {
-                    TextField("Phrase", text: $rule.phrase, prompt: Text("what was heard"))
-                    Picker("Action", selection: $rule.kind) {
+                    TextField("Phrase", text: rule.phrase, prompt: Text("what was heard"))
+                    Picker("Action", selection: rule.kind) {
                         ForEach(VocabularyRule.Kind.allCases) { kind in
                             Text(kind.label).tag(kind)
                         }
                     }
                     .fixedSize()
-                    switch rule.kind {
+                    switch current.kind {
                     case .replace:
-                        TextField("Replacement", text: $rule.replacement, prompt: Text("what to insert"), axis: .vertical)
+                        TextField("Replacement", text: rule.replacement, prompt: Text("what to insert"), axis: .vertical)
                             .lineLimit(1...4)
                     case .key:
-                        Picker("Key", selection: $rule.key) {
+                        Picker("Key", selection: rule.key) {
                             ForEach(KeyCommand.allCases) { key in
                                 Text(key.label).tag(key)
                             }
                         }
                     }
                     Button {
-                        rules.removeAll { $0.id == rule.id }
+                        rules.removeAll { $0.id == current.id }
                     } label: {
                         Image(systemName: "minus.circle")
                     }
