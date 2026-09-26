@@ -22,7 +22,7 @@ SIGN_IDENTITY  ?= Developer ID Application
 # one `store-credentials` run per app.
 NOTARY_PROFILE ?= notary
 
-.PHONY: build bundle run dev verify release dmg clean
+.PHONY: build bundle run dev verify-signature release dmg clean
 
 build:
 	swift build -c $(CONFIG)
@@ -63,7 +63,7 @@ dev:
 	$(MAKE) bundle CONFIG=debug
 	open $(BUNDLE)
 
-verify:
+verify-signature:
 	codesign --verify --strict --verbose=2 $(BUNDLE)
 	codesign --display --entitlements - --verbose=2 $(BUNDLE)
 
@@ -73,7 +73,7 @@ verify:
 release: bundle
 	@security find-identity -p codesigning | grep -q "Developer ID Application" \
 		|| { echo "error: no 'Developer ID Application' certificate in the keychain"; exit 1; }
-	$(MAKE) verify
+	$(MAKE) verify-signature
 	rm -f $(ZIP)
 	ditto -c -k --keepParent $(BUNDLE) $(ZIP)
 	xcrun notarytool submit $(ZIP) --keychain-profile "$(NOTARY_PROFILE)" --wait
