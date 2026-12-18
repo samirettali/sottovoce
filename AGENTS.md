@@ -278,24 +278,46 @@ shows the current mode.
 - **Input device selection** (`AudioDevices.swift`, Settings → Dictation):
   without it the engine implicitly takes the system default, which means
   connected AirPods capture through their headset profile and drag any music
-  playing through them down with it for the whole dictation. Pinning the
-  built-in microphone avoids that.
-  - The preference stores the device **UID**, never the `AudioDeviceID`: the
-    numeric id is assigned at runtime and gets reused across reboots and
-    reconnections, so a stored id would eventually point at a different
-    microphone. UIDs like `BuiltInMicrophoneDevice` are stable.
+  playing through them down with it for the whole dictation.
+  - **A priority list, not a single choice** (`microphonePriority`, JSON in
+    UserDefaults): each dictation uses the first connected entry, and the
+    system default when none is, so unplugging a USB microphone falls back to
+    the next one and plugging it back in restores it, with no notice either
+    way. Only microphones the user adds are in the list (Settings → Add
+    microphone, reordered with the arrows): listing every input made a long
+    list of virtual devices nobody dictates with. It replaced a single picker
+    (`inputDeviceUID`, "System default" or one pinned device) on 2026-11-17:
+    an unplugged pinned device raised an error on every dictation. The first
+    resolution seeds the list with that preference and deletes it.
+  - Entries are matched by **UID**, never by `AudioDeviceID`: the numeric id
+    is assigned at runtime and gets reused across reboots and reconnections.
+    The UID of a USB device without a serial number embeds its location id
+    (`AppleUSBAudioEngine:…:1120000:2`), so it changes on another port; hence
+    a second pass by `kAudioDevicePropertyModelUID` among devices no other
+    entry claimed, which adopts the new UID. `MicrophonePriority.resolve` is
+    pure and covered by `swift test`.
+  - `AVAudioEngine` creates a private aggregate per process
+    (`CADefaultDeviceAggregate-<pid>-0`) that reports input streams;
+    `AudioDevices.inputs()` drops private aggregates so it never shows up as a
+    microphone.
+  - **One `AVAudioEngine` for the app's lifetime**, in `AudioCapture` and in
+    `InputLevelMonitor`. A fresh engine per start was tried and froze the app
+    when the TONOR was plugged back in: `inputNode` of a new engine binds to
+    the system default and spun in `AVAudioIOUnit_OSX::_GetHWFormat` while
+    the device was enumerating. For the same reason Settings refreshes the
+    list 0.5 s after the last device notification, not on each one, since
+    the meter restarts when the microphone in use changes.
   - The device is set on `inputNode.auAudioUnit` **before** anything reads
     `outputFormat(forBus:)` — the format belongs to the device, so reading it
-    first would build the converter for the wrong one. It's also set explicitly
-    for "system default", because the audio unit remembers the last device it
-    was given and would otherwise keep using a deselected microphone.
+    first would build the converter for the wrong one. It's always set
+    explicitly, because the audio unit remembers the last device it was given.
   - Input-capable devices are told apart from output-only ones by an empty
     input `kAudioDevicePropertyStreamConfiguration`.
   - A device that disappears mid-dictation throws nowhere and simply stops
     delivering audio; `AVAudioEngineConfigurationChange` is the only signal, so
     `AudioCapture.onInterrupted` listens for it and ends the session with an
-    error. A device missing at start falls back to the default with a notice.
-- **Input level meter** (`InputLevelMonitor.swift`, next to the picker): its own
+    error.
+- **Input level meter** (`InputLevelMonitor.swift`, below the microphone list): its own
   `AVAudioEngine`, because `AudioCapture` only exists during a dictation and the
   meter has to work when nothing is being dictated. Display only — gain belongs
   on the device.

@@ -25,12 +25,14 @@ struct SettingsView: View {
     @AppStorage(PrefKey.transcriptionPrompt) private var promptRaw = ""
     @AppStorage(PrefKey.transcriptionKeywords) private var keywordsRaw = ""
     @AppStorage(PrefKey.transcriptionDelay) private var delayRaw = ""
-    @AppStorage(PrefKey.inputDeviceUID) private var inputDeviceUID = ""
     @StateObject private var inputDevices = AudioInputDeviceList()
     @StateObject private var levelMonitor = InputLevelMonitor()
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var micAuthorized = false
     @State private var axTrusted = false
+    /// SwiftUI may still deliver `onChange` to a tab that isn't showing, or
+    /// to a closed window kept in memory; the meter must not start then.
+    @State private var dictationTabVisible = false
 
     private let saveDebouncer = Debouncer(delay: 0.8)
     private let permissionsTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
@@ -45,9 +47,20 @@ struct SettingsView: View {
             Form { shortcutSection; inputSection; outputSection }
                 .formStyle(.grouped)
                 .tabItem { Label("Dictation", systemImage: "keyboard") }
-                .onAppear { startLevelMeter() }
-                .onDisappear { levelMonitor.stop() }
-                .onChange(of: inputDeviceUID) { _, _ in levelMonitor.restart() }
+                .onAppear {
+                    dictationTabVisible = true
+                    startLevelMeter()
+                }
+                .onDisappear {
+                    dictationTabVisible = false
+                    levelMonitor.stop()
+                }
+                // Follows the microphone in use as devices come and go.
+                .onChange(of: inputDevices.activeUID) { _, _ in
+                    guard !app.phase.isRecording else { return }
+                    levelMonitor.stop()
+                    startLevelMeter()
+                }
                 // One engine on the device at a time: during a dictation the
                 // meter follows the capture that is already running.
                 .onChange(of: app.phase.isRecording) { _, recording in
@@ -79,6 +92,7 @@ struct SettingsView: View {
             NSApp.setActivationPolicy(.accessory)
             // Belt and braces: the microphone must never stay live because a
             // tab's onDisappear didn't fire.
+            dictationTabVisible = false
             levelMonitor.stop()
         }
         .onAppear {
@@ -443,33 +457,52 @@ struct SettingsView: View {
 
     private var inputSection: some View {
         Section {
-            Picker("Microphone", selection: $inputDeviceUID) {
-                Text(systemDefaultLabel).tag("")
-                Divider()
-                ForEach(inputDevices.devices) { device in
-                    Text(device.name).tag(device.uid)
+            ForEach(Array(inputDevices.priority.enumerated()), id: \.element.id) { index, microphone in
+                HStack {
+                    Text(microphone.name)
+                    Spacer()
+                    if microphone.uid == inputDevices.activeUID {
+                        Text("In use").foregroundStyle(.secondary)
+                    } else if !inputDevices.connectedUIDs.contains(microphone.uid) {
+                        Text("Not connected").foregroundStyle(.secondary)
+                    }
+                    Button {
+                        inputDevices.move(microphone, by: -1)
+                    } label: {
+                        Image(systemName: "chevron.up")
+                    }
+                    .disabled(index == 0)
+                    .help("Try this microphone earlier")
+                    Button {
+                        inputDevices.move(microphone, by: 1)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .disabled(index == inputDevices.priority.count - 1)
+                    .help("Try this microphone later")
+                    Button {
+                        inputDevices.remove(microphone)
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .help("Remove from the list")
                 }
-                // Without a row for it, an unplugged device would leave the
-                // picker blank and look like nothing is selected at all.
-                if !inputDeviceUID.isEmpty,
-                   !inputDevices.devices.contains(where: { $0.uid == inputDeviceUID }) {
-                    Divider()
-                    Text("Selected device (not connected)").tag(inputDeviceUID)
+                .buttonStyle(.borderless)
+            }
+            Menu("Add microphone") {
+                ForEach(inputDevices.available) { device in
+                    Button(device.name) { inputDevices.add(device) }
                 }
             }
+            .disabled(inputDevices.available.isEmpty)
             LabeledContent("Input level") {
                 InputLevelMeter(level: displayedLevel, overloading: levelMonitor.overloading)
             }
         } header: {
-            Text("Microphone")
+            Text("Microphones")
         } footer: {
-            Text("Pinning the built-in microphone keeps Bluetooth headphones out of their low-quality headset mode, so music playing through them doesn't degrade while you dictate.")
+            Text("Dictation uses the first connected microphone in the list, and the system default when none is. Keeping the built-in microphone above Bluetooth headphones keeps them out of their low-quality headset mode, so music playing through them doesn't degrade while you dictate.")
         }
-    }
-
-    private var systemDefaultLabel: String {
-        guard let name = inputDevices.systemDefault?.name else { return "System default" }
-        return "System default (\(name))"
     }
 
     /// The running capture already owns the device during a dictation, so the
@@ -481,7 +514,8 @@ struct SettingsView: View {
     /// Checked directly rather than through `micAuthorized`, which is only
     /// refreshed on a timer and can still be false on first appearance.
     private func startLevelMeter() {
-        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
+        guard dictationTabVisible,
+              AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
         levelMonitor.start()
     }
 

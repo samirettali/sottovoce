@@ -161,7 +161,9 @@ enum PrefKey {
     static let hotkeyKeyCode = "hotkeyKeyCode"
     static let overlayPosition = "overlayPosition"
     static let showIdleOverlay = "showIdleOverlay"
-    static let inputDeviceUID = "inputDeviceUID"
+    static let microphonePriority = "microphonePriority"
+    /// Replaced by `microphonePriority`; read once to seed it.
+    static let legacyInputDeviceUID = "inputDeviceUID"
     static let insertionMethod = "insertionMethod"
     static let keepInClipboard = "keepInClipboard"
     static let playSounds = "playSounds"
@@ -252,7 +254,6 @@ enum Prefs {
             PrefKey.hotkeyKeyCode: 61, // Right Option
             PrefKey.overlayPosition: OverlayPosition.bottomCenter.rawValue,
             PrefKey.showIdleOverlay: false,
-            PrefKey.inputDeviceUID: "",
             PrefKey.insertionMethod: InsertionMethod.type.rawValue,
             PrefKey.keepInClipboard: false,
             PrefKey.playSounds: true,
@@ -282,11 +283,31 @@ enum Prefs {
         set { defaults.set(newValue.rawValue, forKey: PrefKey.overlayPosition) }
     }
 
-    /// UID of the microphone to capture from; empty means the system default.
-    /// Stored as a UID rather than an `AudioDeviceID` — see `AudioInputDevice`.
-    static var inputDeviceUID: String {
-        get { defaults.string(forKey: PrefKey.inputDeviceUID) ?? "" }
-        set { defaults.set(newValue, forKey: PrefKey.inputDeviceUID) }
+    /// Microphones in the order a dictation tries them, stored as JSON.
+    /// `nil` until the list is first seeded — see
+    /// `AudioDevices.resolvePreferredInput`.
+    static var microphonePriority: [PreferredMicrophone]? {
+        get {
+            guard let data = defaults.data(forKey: PrefKey.microphonePriority) else { return nil }
+            return try? JSONDecoder().decode([PreferredMicrophone].self, from: data)
+        }
+        set {
+            guard let newValue, let data = try? JSONEncoder().encode(newValue) else {
+                defaults.removeObject(forKey: PrefKey.microphonePriority)
+                return
+            }
+            defaults.set(data, forKey: PrefKey.microphonePriority)
+        }
+    }
+
+    /// The single microphone preference the priority list replaced: a UID,
+    /// empty for the system default.
+    static var legacyInputDeviceUID: String {
+        defaults.string(forKey: PrefKey.legacyInputDeviceUID) ?? ""
+    }
+
+    static func removeLegacyInputDeviceUID() {
+        defaults.removeObject(forKey: PrefKey.legacyInputDeviceUID)
     }
 
     static var insertionMethod: InsertionMethod {
