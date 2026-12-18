@@ -160,9 +160,14 @@ final class VocabularyPipeline {
         return release(final: true)
     }
 
-    /// One-shot transform for a complete transcript.
+    /// One-shot transform for a complete transcript, in a single pass so that
+    /// plain text comes out as one event: paste mode inserts every event with
+    /// its own ⌘V, and back-to-back pastes overwrite the clipboard before the
+    /// target app has read the first one.
     func process(_ text: String) -> [VocabularyEvent] {
-        push(text) + flush()
+        guard !isEmpty else { return text.isEmpty ? [] : [.text(text)] }
+        held += text
+        return release(final: true)
     }
 
     // MARK: - Matching

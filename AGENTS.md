@@ -236,7 +236,10 @@ shows the current mode.
     (the deltas as received) rather than against what was typed, since the
     two no longer coincide; the tail then goes through the pipeline too.
   - Paste mode and per-segment providers run the whole text through
-    `process` at once. Segments are not held back across each other, so a
+    `process` at once, in one pass so that plain text is one event: each
+    text event is its own ⌘V, and two back-to-back pastes overwrite the
+    clipboard before the target reads the first, so the last piece came out
+    twice ("due parole. due parole.") while `process` was `push` + `flush`. Segments are not held back across each other, so a
     phrase split by a Deepgram/Gemini pause is missed — accepted.
   - Fillers are rules with an empty replacement: the matched words go, a
     filler that opened the text takes the next word's leading space with it,
@@ -328,7 +331,9 @@ shows the current mode.
   UserDefaults. Other prefs are UserDefaults (`hotkeyKeyCode`,
   `overlayPosition`, `insertionMethod`, `playSounds`, `languages`).
 - Paste insertion saves/restores the clipboard (string flavor only) with a
-  0.4 s delay; back-to-back segments keep the *original* user clipboard.
+  0.4 s delay. `TextInserter` runs insertions in order and holds anything
+  that follows a paste for 0.15 s, so the target reads the clipboard before
+  the next paste overwrites it; back-to-back segments keep the *original* user clipboard.
   The borrowed clipboard also carries `org.nspasteboard.TransientType` and
   `ConcealedType` ([nspasteboard.org](https://nspasteboard.org)), so clipboard
   managers that honour them don't retain a dictation that is only passing

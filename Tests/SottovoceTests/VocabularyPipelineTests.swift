@@ -15,6 +15,19 @@ final class VocabularyPipelineTests: XCTestCase {
         }.joined()
     }
 
+    // MARK: One-shot
+
+    /// Paste mode inserts each text event with its own ⌘V, and a second paste
+    /// overwrites the clipboard before the first one is read: the target then
+    /// gets the last piece twice. Plain text must come out as one event.
+    func testProcessReturnsPlainTextAsOneEvent() {
+        let pipeline = VocabularyPipeline(rules: VocabularyRule.defaultCommands, fillers: ["ehm", "uhm"])
+        XCTAssertEqual(
+            pipeline.process("poi ripete due volte le ultime due parole."),
+            [.text("poi ripete due volte le ultime due parole.")]
+        )
+    }
+
     // MARK: Voice commands
 
     func testCommandReplacesThePhraseAndTheSpacesAroundIt() {
