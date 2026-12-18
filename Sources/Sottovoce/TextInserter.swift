@@ -21,24 +21,64 @@ enum TextInserter {
         guard !text.isEmpty else { return }
         switch Prefs.insertionMethod {
         case .paste:
-            paste(text)
+            enqueue(settle: pasteSettle) { paste(text) }
         case .type:
-            type(text)
-            // Typing never touches the clipboard, so the preference has to put
-            // the text there itself for the two methods to mean the same thing.
-            if Prefs.keepInClipboard { copy(text) }
+            enqueue {
+                type(text)
+                // Typing never touches the clipboard, so the preference has to
+                // put the text there itself for the two methods to mean the
+                // same thing.
+                if Prefs.keepInClipboard { copy(text) }
+            }
         }
     }
 
     /// A voice command's keystroke, synthesised like the ⌘V of a paste.
     static func press(_ command: KeyCommand) {
-        switch command {
-        case .return: postKeystroke(keyCode: 36, flags: [])
-        case .doubleReturn:
-            postKeystroke(keyCode: 36, flags: [])
-            postKeystroke(keyCode: 36, flags: [])
-        case .tab: postKeystroke(keyCode: 48, flags: [])
-        case .commandReturn: postKeystroke(keyCode: 36, flags: .maskCommand)
+        enqueue {
+            switch command {
+            case .return: postKeystroke(keyCode: 36, flags: [])
+            case .doubleReturn:
+                postKeystroke(keyCode: 36, flags: [])
+                postKeystroke(keyCode: 36, flags: [])
+            case .tab: postKeystroke(keyCode: 48, flags: [])
+            case .commandReturn: postKeystroke(keyCode: 36, flags: .maskCommand)
+            }
+        }
+    }
+
+    // MARK: - Ordering
+
+    /// How long the target app gets to read the clipboard after a ⌘V. A paste
+    /// posted sooner overwrites it first, and the target pastes the second
+    /// text twice; a voice command in paste mode splits a dictation into
+    /// text, key, text, which is exactly that.
+    private static let pasteSettle: TimeInterval = 0.15
+    private static var nextSlot = DispatchTime.now()
+    private static var queue: [(run: () -> Void, settle: TimeInterval)] = []
+    private static var drainScheduled = false
+
+    /// Runs `operation` now when nothing is waiting for a paste to settle, and
+    /// after it otherwise, in call order. Main thread only.
+    private static func enqueue(settle: TimeInterval = 0, _ operation: @escaping () -> Void) {
+        queue.append((operation, settle))
+        drain()
+    }
+
+    private static func drain() {
+        while !queue.isEmpty {
+            if nextSlot > .now() {
+                guard !drainScheduled else { return }
+                drainScheduled = true
+                DispatchQueue.main.asyncAfter(deadline: nextSlot) {
+                    drainScheduled = false
+                    drain()
+                }
+                return
+            }
+            let next = queue.removeFirst()
+            next.run()
+            if next.settle > 0 { nextSlot = .now() + next.settle }
         }
     }
 
