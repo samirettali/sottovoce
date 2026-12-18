@@ -16,8 +16,9 @@ final class AudioCapture {
     private var converter: AVAudioConverter?
     private(set) var running = false
 
-    /// Set by `start` when the configured microphone could not be used and the
-    /// system default was taken instead. Read once, after `start` returns.
+    /// Set by `start` when the audio unit refused the microphone chosen from
+    /// the priority list and the system default was taken instead. Read once,
+    /// after `start` returns.
     private(set) var deviceFallbackNotice: String?
 
     /// Called when the audio hardware changes under a running capture — the

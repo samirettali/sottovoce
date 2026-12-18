@@ -64,14 +64,6 @@ final class InputLevelMonitor: ObservableObject {
         overloadUntil = nil
     }
 
-    /// Picks up a change of input device: the engine has to be torn down for
-    /// the new device's format to take effect.
-    func restart() {
-        guard running else { return }
-        stop()
-        start()
-    }
-
     private func absorb(peak: Float) {
         let db = 20 * log10(max(peak, 1e-6))
         let normalised = max(0, min(1, (db - floorDB) / -floorDB))
