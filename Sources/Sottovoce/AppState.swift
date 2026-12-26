@@ -277,7 +277,10 @@ final class AppState: ObservableObject {
         client.onError = { [weak self] message in
             guard let self else { return }
             self.showError(message)
-            if self.phase.isRecording { self.teardownSession() }
+            if self.phase.isRecording {
+                self.teardownSession()
+                self.keepInserted()
+            }
         }
         client.onFinished = { [weak self] in
             self?.completeFinish()
@@ -306,6 +309,7 @@ final class AppState: ObservableObject {
             guard let self, self.phase.isRecording else { return }
             self.showError("The microphone became unavailable — dictation stopped.")
             self.teardownSession()
+            self.keepInserted()
         }
         if let notice = audio.deviceFallbackNotice {
             showError(notice)
@@ -346,17 +350,26 @@ final class AppState: ObservableObject {
     }
 
     private func completeFinish() {
-        let finalText = insertedText
-        let didInsert = !finalText.isEmpty
         teardownSession()
-        if didInsert {
-            DictationHistory.shared.add(finalText)
-            if Prefs.keepInClipboard { TextInserter.keep(finalText) }
+        if keepInserted() {
             flashDone = true
             let work = DispatchWorkItem { [weak self] in self?.flashDone = false }
             flashWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: work)
         }
+    }
+
+    /// Puts what reached the target app in the history, and on the clipboard
+    /// when asked to. A dictation that ends with an error counts too: its text
+    /// is already typed.
+    @discardableResult
+    private func keepInserted() -> Bool {
+        let text = insertedText
+        insertedText = ""
+        guard !text.isEmpty else { return false }
+        DictationHistory.shared.add(text)
+        if Prefs.keepInClipboard { TextInserter.keep(text) }
+        return true
     }
 
     private func cancelSession() {
