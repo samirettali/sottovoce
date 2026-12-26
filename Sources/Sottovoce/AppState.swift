@@ -259,31 +259,34 @@ final class AppState: ObservableObject {
         }
         self.client = client
 
-        client.onReady = { [weak self] in
-            self?.sessionReady = true
+        client.onReady = { [weak self, weak client] in
+            guard let self, self.isCurrent(client) else { return }
+            self.sessionReady = true
         }
-        client.onDelta = { [weak self] delta in
-            guard let self, self.phase.isRecording || self.phase == .finishing else { return }
+        client.onDelta = { [weak self, weak client] delta in
+            guard let self, self.isCurrent(client) else { return }
             self.handleDelta(delta)
         }
-        client.onInterim = { [weak self] text in
-            guard let self, self.phase.isRecording || self.phase == .finishing else { return }
+        client.onInterim = { [weak self, weak client] text in
+            guard let self, self.isCurrent(client) else { return }
             self.interimText = text
             self.updatePreview()
         }
-        client.onCompleted = { [weak self] transcript in
-            self?.handleCompleted(transcript)
+        client.onCompleted = { [weak self, weak client] transcript in
+            guard let self, self.isCurrent(client) else { return }
+            self.handleCompleted(transcript)
         }
-        client.onError = { [weak self] message in
-            guard let self else { return }
+        // Always the end of the session, also when it arrives just after the
+        // hotkey is released: a live client then never calls `onFinished`.
+        client.onError = { [weak self, weak client] message in
+            guard let self, self.isCurrent(client) else { return }
             self.showError(message)
-            if self.phase.isRecording {
-                self.teardownSession()
-                self.keepInserted()
-            }
+            self.teardownSession()
+            self.keepInserted()
         }
-        client.onFinished = { [weak self] in
-            self?.completeFinish()
+        client.onFinished = { [weak self, weak client] in
+            guard let self, self.isCurrent(client) else { return }
+            self.completeFinish()
         }
 
         client.connect()
@@ -308,6 +311,7 @@ final class AppState: ObservableObject {
         audio.onInterrupted = { [weak self] in
             guard let self, self.phase.isRecording else { return }
             self.showError("The microphone became unavailable — dictation stopped.")
+            self.client?.cancel()
             self.teardownSession()
             self.keepInserted()
         }
@@ -323,6 +327,12 @@ final class AppState: ObservableObject {
         recordingEndedAt = nil
         setPhase(.holdRecording)
         Sounds.play("Pop")
+    }
+
+    /// A client can still answer after its session is over, when the next one
+    /// may be running.
+    private func isCurrent(_ client: TranscriptionSession?) -> Bool {
+        client != nil && self.client === client
     }
 
     /// User context prompt plus light per-app context, so the model can adapt
