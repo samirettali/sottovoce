@@ -352,10 +352,20 @@ shows the current mode.
 - **API key** lives in the Keychain (service `com.samirettali.sottovoce`), not
   UserDefaults. Other prefs are UserDefaults (`hotkeyKeyCode`,
   `overlayPosition`, `insertionMethod`, `playSounds`, `languages`).
-- Paste insertion saves/restores the clipboard (string flavor only) with a
-  0.4 s delay. `TextInserter` runs insertions in order and holds anything
-  that follows a paste for 0.15 s, so the target reads the clipboard before
-  the next paste overwrites it; back-to-back segments keep the *original* user clipboard.
+- Paste insertion saves/restores the clipboard with a 0.4 s delay, every item
+  in every type (`PasteboardLoan`), so a picture or a file comes back too. A
+  copy made during the delay wins over the restore. `TextInserter` runs
+  insertions in order and holds anything that follows a paste for 0.15 s, so
+  the target reads the clipboard before the next paste overwrites it;
+  back-to-back segments keep the *original* user clipboard.
+  What is restored is marked `TransientType`, or a clipboard manager would
+  record it again after every dictation, and carries the change count of the
+  original copy, which tells Sottomano whether it has already seen it. Reading
+  stops after 0.3 s, since an application may render each type on demand: the
+  text, the file, each item's first type and the markers are always read.
+  `PasteboardLoan.swift` is copied in Sottomano: a fix to one belongs in the
+  other. A Sottomano paste within the same 0.4 s is not handled: the text lent
+  by the first app stays on the clipboard.
   The borrowed clipboard also carries `org.nspasteboard.TransientType` and
   `ConcealedType` ([nspasteboard.org](https://nspasteboard.org)), so clipboard
   managers that honour them don't retain a dictation that is only passing

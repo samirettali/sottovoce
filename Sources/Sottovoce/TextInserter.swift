@@ -4,18 +4,7 @@ import CoreGraphics
 /// Inserts text into the frontmost app, either by pasting (with clipboard
 /// restore) or by synthesizing unicode keyboard events.
 enum TextInserter {
-    private static var savedClipboard: String?
-    private static var restoreWork: DispatchWorkItem?
-
-    /// Markers from <https://nspasteboard.org>: clipboard managers that honour
-    /// them leave the entry out of their history. Set while `paste` borrows the
-    /// clipboard, so a dictation only passing through isn't retained by a third
-    /// party — dictated text can be sensitive, which is also why the Recent
-    /// Dictations list is memory-only.
-    private static let transientMarkers: [NSPasteboard.PasteboardType] = [
-        .init("org.nspasteboard.TransientType"),
-        .init("org.nspasteboard.ConcealedType"),
-    ]
+    private static let loan = PasteboardLoan()
 
     static func insert(_ text: String) {
         guard !text.isEmpty else { return }
@@ -85,43 +74,17 @@ enum TextInserter {
     // MARK: - Paste
 
     private static func paste(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        let keep = Prefs.keepInClipboard
-
-        // If a restore is still pending we already hold the user's original
-        // clipboard; don't overwrite it with our own previous segment.
-        if !keep, restoreWork == nil {
-            savedClipboard = pasteboard.string(forType: .string)
-        }
-        restoreWork?.cancel()
-        restoreWork = nil
-
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        if !keep {
-            for marker in transientMarkers {
-                pasteboard.setString("", forType: marker)
-            }
-        }
-        postKeystroke(keyCode: 9, flags: .maskCommand) // ⌘V
-
         // Keeping it means there is nothing to restore: whatever was on the
         // clipboard before is deliberately gone.
-        guard !keep else {
-            savedClipboard = nil
+        guard !Prefs.keepInClipboard else {
+            copy(text)
+            postKeystroke(keyCode: 9, flags: .maskCommand) // ⌘V
             return
         }
 
-        let work = DispatchWorkItem {
-            restoreWork = nil
-            pasteboard.clearContents()
-            if let saved = savedClipboard {
-                pasteboard.setString(saved, forType: .string)
-            }
-            savedClipboard = nil
-        }
-        restoreWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        let lent = loan.lend(text)
+        postKeystroke(keyCode: 9, flags: .maskCommand) // ⌘V
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { loan.giveBack(lent) }
     }
 
     /// Deliberate copy: no transient markers, the point is for it to be kept.
