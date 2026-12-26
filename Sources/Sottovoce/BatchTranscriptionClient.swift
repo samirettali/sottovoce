@@ -103,7 +103,7 @@ class BatchTranscriptionClient: TranscriptionSession {
 
     // MARK: - Upload
 
-    private func upload(_ request: URLRequest) {
+    func upload(_ request: URLRequest) {
         URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             guard let self, !self.cancelled else { return }
             DispatchQueue.main.async {

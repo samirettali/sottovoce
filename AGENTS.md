@@ -8,8 +8,7 @@ string, so upgrading from 0.1.0 means re-granting Microphone and Accessibility,
 re-entering the API keys and losing the UserDefaults prefs — done deliberately
 while the only installation was the author's. The cask zaps both plists.
 
-macOS menu bar dictation app backed by OpenAI's `gpt-live-transcribe` realtime
-model. Hold a hotkey to dictate (push-to-talk), double-tap it to dictate
+macOS menu bar dictation app backed by OpenAI, Gemini or an on-device model. Hold a hotkey to dictate (push-to-talk), double-tap it to dictate
 hands-free until you double-tap again; transcribed text is inserted at the
 cursor of the frontmost app. A floating pill overlay (configurable corner)
 shows the current mode.
@@ -46,13 +45,26 @@ shows the current mode.
 ## Non-obvious decisions
 
 - **Provider abstraction**: dictation goes through the `TranscriptionSession`
-  protocol. Streaming providers: OpenAI (`TranscriptionClient`, append-only
-  live deltas → typed live) and Gemini Live (`GeminiLiveClient`, see below).
-  Batch providers subclass `BatchTranscriptionClient` (PCM buffered in
-  memory, transcribed on stop, 30 min cap): Gemini (`GeminiClient`, see
-  below) and the on-device one.
+  protocol. OpenAI and Gemini each have two models, a live one and a batch
+  one, and the user never picks between them: `InsertionTiming` ("While you
+  speak" / "When you stop") does, because a live model costs more and is only
+  worth it when the text goes in live. `TranscriptionProvider.modelName` has
+  the four names.
+  - While you speak: `TranscriptionClient` (OpenAI, append-only deltas typed
+    word by word) and `GeminiLiveClient` (a segment per pause).
+  - When you stop: subclasses of `BatchTranscriptionClient` (PCM buffered in
+    memory, transcribed on stop, 30 min cap): `OpenAIBatchClient`,
+    `GeminiClient` and the on-device `ParakeetClient`.
+  - The on-device provider has no live model (`supportsLive`), so Settings
+    shows the choice locked on "When you stop". The stored choice is left
+    alone and comes back with a provider that can follow it; a dictation reads
+    `Prefs.effectiveTiming`, once, at its start.
+  - `OpenAIBatchClient` sends WAV up to 24 MB (the API takes 25) and AAC past
+    that. AVFoundation only encodes to a file, so a dictation longer than
+    about eight minutes passes through the temporary folder.
   Per-provider API keys are separate Keychain accounts under the same
-  service. Delay and the context prompt are OpenAI-only. Keywords are one
+  service. The context prompt is OpenAI-only, and delay belongs to its live
+  model. Keywords are one
   field sent wherever the API takes a vocabulary: OpenAI `keywords`, Gemini
   `customVocabulary`/`custom_vocabulary` (1000 max); Parakeet scores them
   against the audio with a second model (see the on-device provider).
@@ -132,14 +144,18 @@ shows the current mode.
   `onInterim` (display-only, feeds the overlay preview); stable segments go
   through `onCompleted` and are inserted per phrase during dictation.
 
-- **Gemini 3.5 Transcribe** (added 2026-08-27, both variants of a model in
-  public preview). One AI Studio key covers both, so they deliberately share
-  the Keychain account `gemini-api-key` — entering it under either enables
-  both. Both send `mode: SMART`, which strips disfluencies and formats the
-  text; `verbatim` would type every "uhm" out. Keywords map to
-  `customVocabulary` (1000 terms max, ~100 optimal); there is no context
-  prompt and no latency knob.
-  - `GeminiLiveClient` — `gemini-3.5-transcribe-live` over the generic Live
+- **Gemini Transcribe 1**. One AI Studio key covers both models. Keywords map
+  to `customVocabulary` (1000 terms max, ~100 optimal); there is no context
+  prompt and no latency knob. The two use different modes on purpose:
+  - Batch sends `smart`, which strips disfluencies, formats the text and
+    applies spoken corrections. It also carries out a spoken editing
+    instruction ("make it more formal" rewrites the dictation), and the API
+    has no switch for that.
+  - Live sends `VERBATIM`. In `SMART` every final restates the whole session,
+    earlier phrases possibly rewritten, and those are already typed: each
+    pause would insert everything again. Fillers are dropped by the vocabulary
+    pipeline instead.
+  - `GeminiLiveClient` — `gemini-transcribe-live-1` over the generic Live
     API socket (`…GenerativeService.BidiGenerateContent?key=`, key in the
     query string, not a header). Nothing may be sent until the server answers
     the `setup` frame with `setupComplete`, so audio is queued exactly like
@@ -167,7 +183,7 @@ shows the current mode.
     - Sessions are capped at 10 minutes.
     - Quota and billing failures arrive as a WebSocket **close reason**, not
       as an error frame, hence the close reason being surfaced verbatim.
-  - `GeminiClient` — `gemini-3.5-transcribe` over the Interactions API.
+  - `GeminiClient` — `gemini-transcribe-1` over the Interactions API.
     Inline base64 audio (`input[].data`) works and is what a normal dictation
     uses, even though the docs only show audio passed by reference. Past
     12 MB of WAV (~4 min) the request would blow the ~20 MB body limit, so it
@@ -179,7 +195,7 @@ shows the current mode.
     comes back `ACTIVE` straight from the upload.
     - The transcript is read from `steps[].content[].text`. The `output_text`
       the docs mention is synthesised by the SDKs and is not on the wire.
-- **Wire protocol** (docs pages are thin; assembled from the realtime
+- **OpenAI live wire protocol** (docs pages are thin; assembled from the realtime
   transcription guide): WebSocket to
   `wss://api.openai.com/v1/realtime?intent=transcription` with
   `Authorization: Bearer`. On open, send `session.update` with
@@ -199,15 +215,15 @@ shows the current mode.
   confidence scores. Options are captured at session start
   (`TranscriptionClient.Options.fromPrefs()`), so settings changes apply from
   the next dictation.
-- **Insertion strategy** (per the insertion-method setting):
-  - *Type live* (default): deltas are typed into the frontmost app as they
-    arrive — deltas are assumed append-only. On `completed`, if the final
-    transcript extends the typed text, only the missing tail is typed; if the
-    model revised earlier text, the typed text stands (no retro-editing).
-  - *Paste*: deltas only feed the overlay preview; the completed transcript is
-    pasted once on stop.
-  On stop, a manual `input_audio_buffer.commit` flushes the buffer; "buffer
-  too small/empty commit" API errors are expected then and silently ignored.
+- **Insertion strategy** (per `InsertionTiming`):
+  - *While you speak* (default): text is typed into the frontmost app as it
+    arrives. OpenAI's deltas are assumed append-only. On `completed`, if the
+    final transcript extends the typed text, only the missing tail is typed; if
+    the model revised earlier text, the typed text stands (no retro-editing).
+  - *When you stop*: the whole transcript is pasted once.
+  On stop, a live OpenAI session sends a manual `input_audio_buffer.commit`;
+  "buffer too small/empty commit" API errors are expected then and silently
+  ignored.
 - **Vocabulary pipeline** (`Vocabulary.swift`, Settings → Vocabulary): filler
   removal and the user's "phrase → replacement" rules, applied to every
   provider's output between the client and `TextInserter`. It is the
@@ -225,7 +241,7 @@ shows the current mode.
     unchanged. `AppState` compares the final transcript against `itemRaw`
     (the deltas as received) rather than against what was typed, since the
     two no longer coincide; the tail then goes through the pipeline too.
-  - Paste mode and per-segment providers run the whole text through
+  - Pasted dictations and per-segment providers run the whole text through
     `process` at once, in one pass so that plain text is one event: each
     text event is its own ⌘V, and two back-to-back pastes overwrite the
     clipboard before the target reads the first, so the last piece came out
@@ -341,7 +357,7 @@ shows the current mode.
   `NSAppleEventsUsageDescription`; macOS prompts once per player.
 - **API key** lives in the Keychain (service `com.samirettali.sottovoce`), not
   UserDefaults. Other prefs are UserDefaults (`hotkeyKeyCode`,
-  `overlayPosition`, `insertionMethod`, `playSounds`, `languages`).
+  `overlayPosition`, `insertionTiming`, `playSounds`, `languages`).
 - Paste insertion saves/restores the clipboard with a 0.4 s delay, every item
   in every type (`PasteboardLoan`), so a picture or a file comes back too. A
   copy made during the delay wins over the restore. `TextInserter` runs
@@ -362,5 +378,4 @@ shows the current mode.
   through — the same reason the Recent Dictations list is memory-only.
   `keepInClipboard` (Settings → Output, default off) inverts this: the
   transcript is left on the clipboard and the restore is skipped, and with
-  `type` insertion `TextInserter.copy` puts it there, so the preference means
-  the same thing whichever insertion method is selected.
+  typed text `TextInserter.copy` puts it there.

@@ -63,7 +63,9 @@ final class AppState: ObservableObject {
 
     /// Transcript state for the current session.
     private var insertedText = ""
-    private var deltaText = ""
+    /// Read once per dictation: the model and the way text goes in must agree
+    /// even if the setting changes halfway.
+    private var timing = InsertionTiming.onStop
     /// Text typed live from deltas for the current (uncommitted) item.
     private var itemTyped = ""
     /// The deltas of the current item as the provider sent them, before the
@@ -229,8 +231,8 @@ final class AppState: ObservableObject {
         // `loadTask` dedupes, so this costs nothing when already resident.
         preloadLocalModelIfNeeded()
 
+        timing = Prefs.effectiveTiming
         insertedText = ""
-        deltaText = ""
         itemTyped = ""
         itemRaw = ""
         interimText = ""
@@ -249,19 +251,15 @@ final class AppState: ObservableObject {
         case .openai:
             var options = TranscriptionClient.Options.fromPrefs()
             options.prompt = composedContextPrompt()
-            client = TranscriptionClient(apiKey: key, options: options)
-        case .geminiLive:
-            client = GeminiLiveClient(
-                apiKey: key,
-                languages: Prefs.languages,
-                keywords: Prefs.transcriptionKeywords
-            )
+            client = timing == .whileSpeaking
+                ? TranscriptionClient(apiKey: key, options: options)
+                : OpenAIBatchClient(apiKey: key, options: options)
         case .gemini:
-            client = GeminiClient(
-                apiKey: key,
-                languages: Prefs.languages,
-                keywords: Prefs.transcriptionKeywords
-            )
+            let languages = Prefs.languages
+            let keywords = Prefs.transcriptionKeywords
+            client = timing == .whileSpeaking
+                ? GeminiLiveClient(apiKey: key, languages: languages, keywords: keywords)
+                : GeminiClient(apiKey: key, languages: languages, keywords: keywords)
         case .parakeet:
             client = ParakeetClient(languageHint: Prefs.languages.first, keywords: Prefs.transcriptionKeywords)
         }
@@ -382,7 +380,6 @@ final class AppState: ObservableObject {
         client = nil
         level = 0
         previewText = ""
-        deltaText = ""
         itemTyped = ""
         itemRaw = ""
         interimText = ""
@@ -395,18 +392,13 @@ final class AppState: ObservableObject {
 
     // MARK: - Transcript handling
 
+    /// Only the live OpenAI model sends deltas. They are append-only, so they
+    /// are typed into the frontmost app as they arrive, through the pipeline,
+    /// which holds back what a rule could still change.
     private func handleDelta(_ delta: String) {
-        switch Prefs.insertionMethod {
-        case .type:
-            // Live dictation: deltas are typed into the frontmost app as they
-            // arrive (gpt-live-transcribe deltas are append-only), through the
-            // pipeline, which holds back what a rule could still change.
-            itemRaw += delta
-            if let pipeline {
-                insert(pipeline.push(delta))
-            }
-        case .paste:
-            deltaText += delta
+        itemRaw += delta
+        if let pipeline {
+            insert(pipeline.push(delta))
         }
         updatePreview()
     }
@@ -415,29 +407,23 @@ final class AppState: ObservableObject {
         guard phase.isRecording || phase == .finishing else { return }
         interimText = ""
 
-        switch Prefs.insertionMethod {
-        case .type:
-            // Deltas were already typed; the final transcript should extend
-            // them — type only the missing tail. If the model revised earlier
-            // text instead, the typed text stands (we can't retro-edit).
-            let raw = itemRaw
-            itemRaw = ""
-            if raw.isEmpty {
-                insertSegment(transcript)
-            } else if let pipeline {
-                if transcript.hasPrefix(raw) {
-                    let tail = String(transcript.dropFirst(raw.count))
-                    if !tail.isEmpty {
-                        insert(pipeline.push(tail))
-                    }
-                }
-                insert(pipeline.flush())
-            }
-            itemTyped = ""
-        case .paste:
-            deltaText = ""
+        // Deltas were already typed; the final transcript should extend them —
+        // type only the missing tail. If the model revised earlier text
+        // instead, the typed text stands (we can't retro-edit).
+        let raw = itemRaw
+        itemRaw = ""
+        if raw.isEmpty {
             insertSegment(transcript)
+        } else if let pipeline {
+            if transcript.hasPrefix(raw) {
+                let tail = String(transcript.dropFirst(raw.count))
+                if !tail.isEmpty {
+                    insert(pipeline.push(tail))
+                }
+            }
+            insert(pipeline.flush())
         }
+        itemTyped = ""
         updatePreview()
     }
 
@@ -459,7 +445,7 @@ final class AppState: ObservableObject {
                 if itemTyped.isEmpty, needsJoiningSpace(before: text) {
                     toInsert = " " + text
                 }
-                TextInserter.insert(toInsert)
+                TextInserter.insert(toInsert, timing: timing)
                 itemTyped += toInsert
                 insertedText += toInsert
             case .key(let key):
@@ -479,7 +465,7 @@ final class AppState: ObservableObject {
     }
 
     private func updatePreview() {
-        var combined = insertedText + (pipeline?.pending ?? "") + deltaText
+        var combined = insertedText + (pipeline?.pending ?? "")
         if !interimText.isEmpty {
             combined += (combined.isEmpty ? "" : " ") + interimText
         }

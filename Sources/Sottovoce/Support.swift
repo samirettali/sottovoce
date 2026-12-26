@@ -7,7 +7,6 @@ import Security
 
 enum TranscriptionProvider: String, CaseIterable, Identifiable {
     case openai
-    case geminiLive
     case gemini
     case parakeet
 
@@ -16,39 +15,40 @@ enum TranscriptionProvider: String, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .openai: return "OpenAI"
-        case .geminiLive: return "Gemini Live"
         case .gemini: return "Gemini"
         case .parakeet: return "On-device"
-        }
-    }
-
-    var menuLabel: String {
-        switch self {
-        case .openai: return "OpenAI — gpt-live-transcribe (live)"
-        case .geminiLive: return "Gemini — 3.5 Transcribe Live (streaming)"
-        case .gemini: return "Gemini — 3.5 Transcribe (batch)"
-        case .parakeet: return "On-device — Parakeet TDT v3 (offline)"
         }
     }
 
     /// Local providers have nothing to authenticate against.
     var requiresAPIKey: Bool { self != .parakeet }
 
+    /// Whether there is a model that transcribes while the user speaks.
+    var supportsLive: Bool { self != .parakeet }
+
+    /// The model a dictation uses. Each cloud provider has two, and the live
+    /// one costs more, so it is only used when the text goes in live.
+    func modelName(for timing: InsertionTiming) -> String {
+        switch (self, timing) {
+        case (.openai, .whileSpeaking): return "gpt-live-transcribe"
+        case (.openai, .onStop): return "gpt-transcribe"
+        case (.gemini, .whileSpeaking): return "gemini-transcribe-live-1"
+        case (.gemini, .onStop): return "gemini-transcribe-1"
+        case (.parakeet, _): return "Parakeet TDT v3"
+        }
+    }
+
     var keychainAccount: String {
         switch self {
         case .openai: return "openai-api-key"
-        // Both Gemini providers take the same AI Studio key, so they share one
-        // Keychain item: entering it under either one enables both.
-        case .gemini, .geminiLive: return "gemini-api-key"
+        case .gemini: return "gemini-api-key"
         case .parakeet: return "parakeet-unused"
         }
     }
 
     struct Capabilities {
-        /// When and how text lands in the target app.
-        let insertion: String
-        /// Live transcript preview in the overlay while speaking.
-        let livePreview: Bool
+        /// How text lands in the target app while the user is speaking.
+        let liveInsertion: String
         /// Multiple languages mixed within one dictation (code-switching).
         let codeSwitching: Bool
         /// How the Languages hint field is interpreted.
@@ -56,56 +56,46 @@ enum TranscriptionProvider: String, CaseIterable, Identifiable {
         let keywords: Bool
         let contextPrompt: Bool
         let delayTuning: Bool
-        let pricing: String
+        let livePricing: String
+        let stopPricing: String
     }
 
     var capabilities: Capabilities {
         switch self {
         case .openai:
             return Capabilities(
-                insertion: "Word by word",
-                livePreview: true,
+                liveInsertion: "Word by word",
                 codeSwitching: true,
-                languageHints: "Several",
+                languageHints: "Several or auto",
                 keywords: true,
                 contextPrompt: true,
                 delayTuning: true,
-                pricing: "$0.017/min"
-            )
-        case .geminiLive:
-            return Capabilities(
-                insertion: "By phrase",
-                livePreview: true,
-                codeSwitching: true,
-                languageHints: "Several or auto",
-                keywords: true,
-                contextPrompt: false,
-                delayTuning: false,
-                pricing: "$0.005/min"
+                livePricing: "$0.017/min",
+                stopPricing: "$0.0045/min"
             )
         case .gemini:
             return Capabilities(
-                insertion: "On stop",
-                livePreview: false,
+                liveInsertion: "By phrase",
                 codeSwitching: true,
                 languageHints: "Several or auto",
                 keywords: true,
                 contextPrompt: false,
                 delayTuning: false,
-                pricing: "$0.003/min"
+                livePricing: "$0.0064/min",
+                stopPricing: "$0.0032/min"
             )
         case .parakeet:
             // Multilingual within its 25 European languages, but a language
             // hint only biases token filtering — it doesn't gate detection.
             return Capabilities(
-                insertion: "On stop, local",
-                livePreview: false,
+                liveInsertion: "Not available",
                 codeSwitching: true,
                 languageHints: "One or auto",
                 keywords: true,
                 contextPrompt: false,
                 delayTuning: false,
-                pricing: "Free"
+                livePricing: "Not available",
+                stopPricing: "Free"
             )
         }
     }
@@ -119,7 +109,9 @@ enum PrefKey {
     static let microphonePriority = "microphonePriority"
     /// Replaced by `microphonePriority`; read once to seed it.
     static let legacyInputDeviceUID = "inputDeviceUID"
-    static let insertionMethod = "insertionMethod"
+    static let insertionTiming = "insertionTiming"
+    /// Replaced by `insertionTiming`; read once to seed it.
+    static let legacyInsertionMethod = "insertionMethod"
     static let keepInClipboard = "keepInClipboard"
     static let playSounds = "playSounds"
     static let pauseMediaWhileDictating = "pauseMediaWhileDictating"
@@ -149,14 +141,28 @@ enum TranscriptionDelay: String, CaseIterable, Identifiable {
     }
 }
 
-enum InsertionMethod: String, CaseIterable, Identifiable {
-    case type
-    case paste
+/// When a dictation reaches the target app. It decides the model too, and how
+/// the text goes in: typed while speaking, pasted in one go on stop.
+enum InsertionTiming: String, CaseIterable, Identifiable {
+    case whileSpeaking
+    case onStop
+
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .type: return "Type live as you speak"
-        case .paste: return "Paste when you stop"
+        case .whileSpeaking: return "While you speak"
+        case .onStop: return "When you stop"
+        }
+    }
+
+    /// What the settings of 0.4 amount to. Live and batch models were separate
+    /// providers then, and `insertionMethod` ("type" or "paste") did not say
+    /// when the text arrived.
+    static func migrated(provider: String?, insertionMethod: String?) -> InsertionTiming {
+        switch provider {
+        case "geminiLive": return .whileSpeaking
+        case "gemini": return .onStop
+        default: return insertionMethod == "paste" ? .onStop : .whileSpeaking
         }
     }
 }
@@ -204,12 +210,12 @@ enum Prefs {
     static let defaults = UserDefaults.standard
 
     static func registerDefaults() {
+        migrateInsertionMethod()
         defaults.register(defaults: [
             PrefKey.provider: TranscriptionProvider.openai.rawValue,
             PrefKey.hotkeyKeyCode: 61, // Right Option
             PrefKey.overlayPosition: OverlayPosition.bottomCenter.rawValue,
             PrefKey.showIdleOverlay: false,
-            PrefKey.insertionMethod: InsertionMethod.type.rawValue,
             PrefKey.keepInClipboard: false,
             PrefKey.playSounds: true,
             PrefKey.pauseMediaWhileDictating: false,
@@ -265,9 +271,28 @@ enum Prefs {
         defaults.removeObject(forKey: PrefKey.legacyInputDeviceUID)
     }
 
-    static var insertionMethod: InsertionMethod {
-        get { InsertionMethod(rawValue: defaults.string(forKey: PrefKey.insertionMethod) ?? "") ?? .paste }
-        set { defaults.set(newValue.rawValue, forKey: PrefKey.insertionMethod) }
+    /// The timing the user chose, kept while a provider that cannot follow it
+    /// is active. A dictation uses `effectiveTiming`.
+    static var insertionTiming: InsertionTiming {
+        get { InsertionTiming(rawValue: defaults.string(forKey: PrefKey.insertionTiming) ?? "") ?? .whileSpeaking }
+        set { defaults.set(newValue.rawValue, forKey: PrefKey.insertionTiming) }
+    }
+
+    static var effectiveTiming: InsertionTiming {
+        provider.supportsLive ? insertionTiming : .onStop
+    }
+
+    /// Always leaves a stored value behind, so it runs once: from then on
+    /// `gemini` names the provider and says nothing about the timing.
+    private static func migrateInsertionMethod() {
+        guard defaults.object(forKey: PrefKey.insertionTiming) == nil else { return }
+        let oldProvider = defaults.string(forKey: PrefKey.provider)
+        insertionTiming = .migrated(
+            provider: oldProvider,
+            insertionMethod: defaults.string(forKey: PrefKey.legacyInsertionMethod)
+        )
+        if oldProvider == "geminiLive" { provider = .gemini }
+        defaults.removeObject(forKey: PrefKey.legacyInsertionMethod)
     }
 
     /// Whether a dictation stays on the clipboard once it has been inserted.

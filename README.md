@@ -14,14 +14,18 @@ Requires macOS 14 or later.
 ## Providers
 
 Pick one in Settings → Providers. Each keeps its own API key, so you can switch
-without re-entering anything — the two Gemini providers share one AI Studio key.
+without re-entering anything. "Insert text" in Settings → Dictation decides when
+the text arrives, and with it the model: the live ones cost more, so they are
+only used while you speak.
 
-| Provider | Model | How text arrives |
+| Provider | While you speak | When you stop |
 | --- | --- | --- |
-| OpenAI | `gpt-live-transcribe` | live, word by word while you speak |
-| Gemini Live | `gemini-3.5-transcribe-live` | streaming, inserted phrase by phrase |
-| Gemini | `gemini-3.5-transcribe` | on release, in one go |
-| On-device | Parakeet TDT 0.6B v3 | on release, in one go |
+| OpenAI | `gpt-live-transcribe`, word by word | `gpt-transcribe` |
+| Gemini | `gemini-transcribe-live-1`, phrase by phrase | `gemini-transcribe-1` |
+| On-device | not available | Parakeet TDT 0.6B v3 |
+
+With Gemini and "When you stop", a spoken instruction such as "make it more
+formal" is carried out rather than written down.
 
 The on-device provider needs no API key and no network: it runs on the Neural
 Engine and nothing leaves your Mac. It covers 25 European languages. The models
@@ -46,8 +50,8 @@ make run
 2. Grant **Microphone** and **Accessibility** when prompted. Both are needed:
    one to hear you, the other for the global hotkey and to type into other apps.
 
-Everything else is optional: dictation key, overlay corner, insertion method
-(simulated typing vs. paste), whether each dictation stays on the clipboard,
+Everything else is optional: dictation key, overlay corner, when the text is
+inserted, whether each dictation stays on the clipboard,
 sounds, pausing media players while you dictate, and language hints. OpenAI
 additionally accepts a context prompt, literal keywords, and a latency/accuracy
 trade-off. Keywords also reach the on-device model, through a second small

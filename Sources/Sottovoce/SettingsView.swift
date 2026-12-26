@@ -17,7 +17,7 @@ struct SettingsView: View {
     @State private var loadedKey = ""
     @AppStorage(PrefKey.overlayPosition) private var positionRaw = OverlayPosition.bottomCenter.rawValue
     @AppStorage(PrefKey.showIdleOverlay) private var showIdleOverlay = false
-    @AppStorage(PrefKey.insertionMethod) private var insertionRaw = InsertionMethod.type.rawValue
+    @AppStorage(PrefKey.insertionTiming) private var timingRaw = InsertionTiming.whileSpeaking.rawValue
     @AppStorage(PrefKey.keepInClipboard) private var keepInClipboard = false
     @AppStorage(PrefKey.playSounds) private var playSounds = true
     @AppStorage(PrefKey.pauseMediaWhileDictating) private var pauseMedia = false
@@ -116,7 +116,7 @@ struct SettingsView: View {
     private var keyPrompt: String {
         switch provider {
         case .openai: return "sk-…"
-        case .gemini, .geminiLive: return "AIza…"
+        case .gemini: return "AIza…"
         case .parakeet: return ""
         }
     }
@@ -301,14 +301,14 @@ struct SettingsView: View {
     }
 
     private static let comparisonRows: [(label: String, value: ComparisonValue)] = [
-        ("Text insertion", .text(\.insertion)),
-        ("Live preview", .bool(\.livePreview)),
+        ("While you speak", .text(\.liveInsertion)),
         ("Mixed languages", .bool(\.codeSwitching)),
         ("Language hints", .text(\.languageHints)),
         ("Custom keywords", .bool(\.keywords)),
         ("Context prompt", .bool(\.contextPrompt)),
         ("Latency tuning", .bool(\.delayTuning)),
-        ("Pricing", .text(\.pricing)),
+        ("Price while you speak", .text(\.livePricing)),
+        ("Price when you stop", .text(\.stopPricing)),
     ]
 
     private let comparisonRowHeight: CGFloat = 24
@@ -367,7 +367,6 @@ struct SettingsView: View {
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help(p.menuLabel)
     }
 
     @ViewBuilder
@@ -449,7 +448,7 @@ struct SettingsView: View {
         } header: {
             Text("Transcription")
         } footer: {
-            Text("Delay trades latency for accuracy (OpenAI only). Keywords (comma-separated) help with product names and acronyms — used by OpenAI and Gemini, and on-device once the keyword boost is downloaded; what they still get wrong, fix in Vocabulary. The context prompt goes to OpenAI only. Languages: OpenAI and Gemini handle several; On-device takes only the first, so leave the field empty with it for auto-detection. Changes apply from the next dictation.")
+            Text("Delay trades latency for accuracy. It only applies to OpenAI while you speak. Keywords (comma-separated) help with product names and acronyms — used by OpenAI and Gemini, and on-device once the keyword boost is downloaded; what they still get wrong, fix in Vocabulary. The context prompt goes to OpenAI only. Languages: OpenAI and Gemini handle several; On-device takes only the first, so leave the field empty with it for auto-detection. Changes apply from the next dictation.")
         }
     }
 
@@ -519,18 +518,19 @@ struct SettingsView: View {
 
     private var outputSection: some View {
         Section {
-            Picker("Insert text by", selection: $insertionRaw) {
-                ForEach(InsertionMethod.allCases) { method in
-                    Text(method.label).tag(method.rawValue)
+            Picker("Insert text", selection: timingBinding) {
+                ForEach(InsertionTiming.allCases) { timing in
+                    Text(timing.label).tag(timing)
                 }
             }
+            .disabled(!provider.supportsLive)
             Toggle("Keep dictations in the clipboard", isOn: $keepInClipboard)
             Toggle("Play sounds", isOn: $playSounds)
             Toggle("Pause media while dictating", isOn: $pauseMedia)
         } header: {
             Text("Output")
         } footer: {
-            Text("Off, pasting only borrows the clipboard and puts back what was there, marking the text so clipboard managers don't record it.\n\nPausing media covers Spotify, Music and VLC if they are playing, and resumes them when you stop. macOS will ask once to allow controlling each player.")
+            Text("\(timingExplanation)\n\nWhen “Keep dictations in the clipboard” is off, Sottovoce puts back what you had copied after it pastes, and clipboard managers do not record the dictation.\n\nPausing media covers Spotify, Music and VLC if they are playing, and resumes them when you stop. macOS will ask once to allow controlling each player.")
         }
     }
 
@@ -567,6 +567,31 @@ struct SettingsView: View {
     }
 
     // MARK: Helpers
+
+    /// Shows what the active provider really does; the stored choice survives a
+    /// provider that cannot follow it.
+    private var timingBinding: Binding<InsertionTiming> {
+        Binding(
+            get: {
+                guard provider.supportsLive else { return .onStop }
+                return InsertionTiming(rawValue: timingRaw) ?? .whileSpeaking
+            },
+            set: { timingRaw = $0.rawValue }
+        )
+    }
+
+    private var timingExplanation: String {
+        let model = provider.modelName(for: timingBinding.wrappedValue)
+        guard provider.supportsLive else {
+            return "The on-device model can only insert text when you stop. To insert text while you speak, choose OpenAI or Gemini in Providers."
+        }
+        switch timingBinding.wrappedValue {
+        case .whileSpeaking:
+            return "\(provider.displayName) uses \(model). Sottovoce types the text while you speak. This model costs more than the one used when you stop."
+        case .onStop:
+            return "\(provider.displayName) uses \(model). Sottovoce pastes the whole text when you stop."
+        }
+    }
 
     private var positionBinding: Binding<OverlayPosition> {
         Binding(

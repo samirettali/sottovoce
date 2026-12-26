@@ -6,16 +6,16 @@ import CoreGraphics
 enum TextInserter {
     private static let loan = PasteboardLoan()
 
-    static func insert(_ text: String) {
+    static func insert(_ text: String, timing: InsertionTiming) {
         guard !text.isEmpty else { return }
-        switch Prefs.insertionMethod {
-        case .paste:
+        switch timing {
+        case .onStop:
             enqueue(settle: pasteSettle) { paste(text) }
-        case .type:
+        case .whileSpeaking:
             enqueue {
                 type(text)
                 // Typing never touches the clipboard, so the preference has to
-                // put the text there itself for the two methods to mean the
+                // put the text there itself for the two timings to mean the
                 // same thing.
                 if Prefs.keepInClipboard { copy(text) }
             }

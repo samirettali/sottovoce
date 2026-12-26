@@ -1,6 +1,6 @@
 import Foundation
 
-/// Batch transcription with `gemini-3.5-transcribe` over the Interactions API.
+/// Batch transcription with `gemini-transcribe-1` over the Interactions API.
 ///
 /// A normal dictation goes inline: base64 in the request, one round trip. The
 /// docs only show audio passed by reference, but inline `data` works and skips
@@ -147,15 +147,17 @@ final class GeminiClient: BatchTranscriptionClient {
         var config: [String: Any] = [
             // Empty means auto-detection across 85+ languages.
             "language_codes": languages,
-            // Smart formatting cleans up disfluencies; it rules out word
-            // timestamps and diarization, neither of which a dictation needs.
+            // Smart formatting cleans up disfluencies and applies spoken
+            // corrections ("at two, no, at three"). It also carries out a
+            // spoken instruction to edit the text; the API has no switch for
+            // that.
             "mode": ["type": "smart"],
         ]
         if !keywords.isEmpty {
             config["custom_vocabulary"] = Array(keywords.prefix(1_000))
         }
         let body: [String: Any] = [
-            "model": "gemini-3.5-transcribe",
+            "model": "gemini-transcribe-1",
             "input": [audio],
             "generation_config": ["transcription_config": config],
         ]

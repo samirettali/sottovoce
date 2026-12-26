@@ -1,6 +1,6 @@
 import Foundation
 
-/// Streaming transcription via the Gemini Live API (`gemini-3.5-transcribe-live`).
+/// Streaming transcription via the Gemini Live API (`gemini-transcribe-live-1`).
 ///
 /// The server sends two kinds of transcript:
 /// `interimInputTranscription` (speculative, revised while the speaker talks →
@@ -115,9 +115,10 @@ final class GeminiLiveClient: NSObject, TranscriptionSession, URLSessionWebSocke
         var transcription: [String: Any] = [
             // An empty list means auto-detection across 85+ languages.
             "languageCodes": languages,
-            // SMART drops disfluencies and formats the text, which is what a
-            // dictation wants; VERBATIM would type every "uhm" out.
-            "mode": "SMART",
+            // SMART restates the whole session at every pause and may rewrite
+            // what came before, which has already been typed. VERBATIM sends
+            // each segment once; the vocabulary pipeline drops the fillers.
+            "mode": "VERBATIM",
         ]
         if !keywords.isEmpty {
             // Up to 1000 terms; the docs put the sweet spot around 100.
@@ -125,7 +126,7 @@ final class GeminiLiveClient: NSObject, TranscriptionSession, URLSessionWebSocke
         }
         let setup: [String: Any] = [
             "setup": [
-                "model": "models/gemini-3.5-transcribe-live",
+                "model": "models/gemini-transcribe-live-1",
                 "generationConfig": ["responseModalities": ["TEXT"]],
                 "inputAudioTranscription": transcription,
             ]
