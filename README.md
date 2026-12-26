@@ -14,7 +14,7 @@ Requires macOS 14 or later.
 ## Providers
 
 Pick one in Settings → Providers. Each keeps its own API key, so you can switch
-without re-entering anything. "Insert text" in Settings → Dictation decides when
+without re-entering anything. "Insert text", in the same place, decides when
 the text arrives, and with it the model: the live ones cost more, so they are
 only used while you speak.
 

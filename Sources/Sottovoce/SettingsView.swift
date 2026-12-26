@@ -77,9 +77,9 @@ struct SettingsView: View {
         }
         // Wide enough for the comparison grid's provider columns — the
         // widest cell ("Several or auto") measures 73 pt at 10 pt, so each
-        // column needs ~78 pt — tall enough for the Providers tab with the
-        // model row at full height.
-        .frame(width: 760, height: 528)
+        // column needs ~78 pt — tall enough for the Providers tab with
+        // the longest model note, Gemini's, on two lines.
+        .frame(width: 760, height: 552)
         // The app is LSUIElement, so it normally has no Dock icon at all.
         // While Settings is open, promote it to a regular app so the window
         // can be reached from the Dock and ⌘-Tab, then drop back to a menu
@@ -131,6 +131,8 @@ struct SettingsView: View {
                 Text("Click a provider name to make it active.")
             }
 
+            timingSection
+
             if provider.requiresAPIKey {
                 apiKeySection
             } else {
@@ -149,6 +151,31 @@ struct SettingsView: View {
             // Switching to the on-device provider should not leave the first
             // dictation waiting for a load that could have started here.
             app.preloadLocalModelIfNeeded()
+        }
+    }
+
+    /// Right under the grid because it picks the model, and with it the price.
+    private var timingSection: some View {
+        Section {
+            Picker("Insert text", selection: timingBinding) {
+                ForEach(InsertionTiming.allCases) { timing in
+                    Text(timing.label).tag(timing)
+                }
+            }
+            .disabled(!provider.supportsLive)
+            if provider.supportsLive {
+                LabeledContent {
+                    Text(provider.modelName(for: timingBinding.wrappedValue))
+                        .textSelection(.enabled)
+                } label: {
+                    Text("Model")
+                    Text(provider.modelNote(for: timingBinding.wrappedValue))
+                }
+            }
+        } footer: {
+            if !provider.supportsLive {
+                Text("The on-device model can only insert text when you stop. To insert text while you speak, choose OpenAI or Gemini.")
+            }
         }
     }
 
@@ -518,19 +545,13 @@ struct SettingsView: View {
 
     private var outputSection: some View {
         Section {
-            Picker("Insert text", selection: timingBinding) {
-                ForEach(InsertionTiming.allCases) { timing in
-                    Text(timing.label).tag(timing)
-                }
-            }
-            .disabled(!provider.supportsLive)
             Toggle("Keep dictations in the clipboard", isOn: $keepInClipboard)
             Toggle("Play sounds", isOn: $playSounds)
             Toggle("Pause media while dictating", isOn: $pauseMedia)
         } header: {
             Text("Output")
         } footer: {
-            Text("\(timingExplanation)\n\nWhen “Keep dictations in the clipboard” is off, Sottovoce puts back what you had copied after it pastes, and clipboard managers do not record the dictation.\n\nPausing media covers Spotify, Music and VLC if they are playing, and resumes them when you stop. macOS will ask once to allow controlling each player.")
+            Text("When “Keep dictations in the clipboard” is off, Sottovoce puts back what you had copied after it pastes, and clipboard managers do not record the dictation.\n\nPausing media covers Spotify, Music and VLC if they are playing, and resumes them when you stop. macOS will ask once to allow controlling each player.")
         }
     }
 
@@ -578,19 +599,6 @@ struct SettingsView: View {
             },
             set: { timingRaw = $0.rawValue }
         )
-    }
-
-    private var timingExplanation: String {
-        let model = provider.modelName(for: timingBinding.wrappedValue)
-        guard provider.supportsLive else {
-            return "The on-device model can only insert text when you stop. To insert text while you speak, choose OpenAI or Gemini in Providers."
-        }
-        switch timingBinding.wrappedValue {
-        case .whileSpeaking:
-            return "\(provider.displayName) uses \(model). Sottovoce types the text while you speak. This model costs more than the one used when you stop."
-        case .onStop:
-            return "\(provider.displayName) uses \(model). Sottovoce pastes the whole text when you stop."
-        }
     }
 
     private var positionBinding: Binding<OverlayPosition> {

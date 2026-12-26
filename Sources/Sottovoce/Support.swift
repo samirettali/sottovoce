@@ -38,6 +38,20 @@ enum TranscriptionProvider: String, CaseIterable, Identifiable {
         }
     }
 
+    /// What the user will notice about that model, for Settings.
+    func modelNote(for timing: InsertionTiming) -> String {
+        switch (self, timing) {
+        case (.gemini, .whileSpeaking):
+            return "It writes exactly what you say, phrase by phrase."
+        case (.gemini, .onStop):
+            return "It cleans up the text and applies your spoken corrections. It also follows instructions: if you say “make it more formal”, it rewrites the text."
+        case (_, .whileSpeaking):
+            return "It writes word by word while you speak."
+        case (_, .onStop):
+            return "It writes the whole text when you stop."
+        }
+    }
+
     var keychainAccount: String {
         switch self {
         case .openai: return "openai-api-key"
