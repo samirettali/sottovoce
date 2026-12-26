@@ -78,6 +78,16 @@ enum KeyCommand: String, Codable, CaseIterable, Identifiable {
         case .commandReturn: return "⌘ Return"
         }
     }
+
+    /// What the key leaves in the text. ⌘Return usually sends a message, and
+    /// a line break keeps two of them apart.
+    var text: String {
+        switch self {
+        case .return, .commandReturn: return "\n"
+        case .doubleReturn: return "\n\n"
+        case .tab: return "\t"
+        }
+    }
 }
 
 /// What the pipeline produces for insertion, in order.

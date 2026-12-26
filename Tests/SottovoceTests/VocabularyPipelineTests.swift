@@ -141,4 +141,9 @@ final class VocabularyPipelineTests: XCTestCase {
         XCTAssertEqual(text(pipeline.push("x ")), "x")
         XCTAssertEqual(text(pipeline.flush()), " ")
     }
+
+    func testAParagraphIsRecordedAsTwoLineBreaks() {
+        XCTAssertEqual(KeyCommand.doubleReturn.text, "\n\n")
+        XCTAssertEqual(KeyCommand.return.text, "\n")
+    }
 }
