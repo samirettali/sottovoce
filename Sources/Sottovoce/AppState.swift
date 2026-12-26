@@ -351,6 +351,7 @@ final class AppState: ObservableObject {
         teardownSession()
         if didInsert {
             DictationHistory.shared.add(finalText)
+            if Prefs.keepInClipboard { TextInserter.keep(finalText) }
             flashDone = true
             let work = DispatchWorkItem { [weak self] in self?.flashDone = false }
             flashWork = work

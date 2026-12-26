@@ -12,13 +12,19 @@ enum TextInserter {
         case .onStop:
             enqueue(settle: pasteSettle) { paste(text) }
         case .whileSpeaking:
-            enqueue {
-                type(text)
-                // Typing never touches the clipboard, so the preference has to
-                // put the text there itself for the two timings to mean the
-                // same thing.
-                if Prefs.keepInClipboard { copy(text) }
-            }
+            enqueue { type(text) }
+        }
+    }
+
+    /// Leaves a finished dictation on the clipboard, for `keepInClipboard`. Once
+    /// and whole: it goes in by pieces, typed as it arrives or split by a voice
+    /// command. It waits for the last paste, and wins over what that paste
+    /// would put back. No transient markers, the point is for it to be kept.
+    static func keep(_ text: String) {
+        enqueue {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
         }
     }
 
@@ -74,24 +80,9 @@ enum TextInserter {
     // MARK: - Paste
 
     private static func paste(_ text: String) {
-        // Keeping it means there is nothing to restore: whatever was on the
-        // clipboard before is deliberately gone.
-        guard !Prefs.keepInClipboard else {
-            copy(text)
-            postKeystroke(keyCode: 9, flags: .maskCommand) // ⌘V
-            return
-        }
-
         let lent = loan.lend(text)
         postKeystroke(keyCode: 9, flags: .maskCommand) // ⌘V
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { loan.giveBack(lent) }
-    }
-
-    /// Deliberate copy: no transient markers, the point is for it to be kept.
-    private static func copy(_ text: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
     }
 
     private static func postKeystroke(keyCode: CGKeyCode, flags: CGEventFlags) {

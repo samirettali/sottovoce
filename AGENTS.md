@@ -395,6 +395,7 @@ shows the current mode.
   `ConcealedType` ([nspasteboard.org](https://nspasteboard.org)), so clipboard
   managers that honour them don't retain a dictation that is only passing
   through.
-  `keepInClipboard` (Settings → Output, default off) inverts this: the
-  transcript is left on the clipboard and the restore is skipped, and with
-  typed text `TextInserter.copy` puts it there.
+  `keepInClipboard` (Settings → Output, default off) copies the whole
+  dictation once it is finished (`TextInserter.keep`), whichever way it went
+  in. The copy lands before the last paste gives the clipboard back, and a
+  copy made in the meantime wins.
