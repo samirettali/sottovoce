@@ -123,6 +123,9 @@ struct HistorySettingsSection: View {
     @State private var editingCustom = false
     @State private var customCount = 200
     @State private var proposed: Proposal?
+    /// Goes up at every choice, so that a late answer to an earlier one leaves
+    /// the controls alone.
+    @State private var choices = 0
 
     private struct Proposal {
         let limit: HistoryLimit
@@ -173,9 +176,7 @@ struct HistorySettingsSection: View {
         } footer: {
             Text("Sottovoce saves your dictations on this Mac in an encrypted file. You can find them in the menu, under Recent Dictations. Other apps on your Mac can read them with the history command. With “Until you quit”, Sottovoce saves nothing and shows only the last \(HistoryLimit.inMemory).")
         }
-        .onAppear {
-            if case .last(let count) = history.limit { customCount = count }
-        }
+        .onAppear(perform: showLimitInForce)
         .alert(
             proposalTitle,
             isPresented: Binding(get: { proposed != nil }, set: { if !$0 { proposed = nil } }),
@@ -184,7 +185,7 @@ struct HistorySettingsSection: View {
             Button("Delete", role: .destructive) {
                 propose(proposal.limit, deleting: proposal.excess ?? .max)
             }
-            Button("Cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel, action: showLimitInForce)
         } message: { proposal in
             Text(proposal.excess == nil
                 ? "Sottovoce cannot read the saved dictations now, so it does not know how many there are. You cannot undo this."
@@ -198,6 +199,7 @@ struct HistorySettingsSection: View {
     }
 
     private func select(_ choice: Choice) {
+        choices += 1
         editingCustom = choice == .custom
         switch choice {
         case .untilQuit: propose(.untilQuit)
@@ -213,16 +215,20 @@ struct HistorySettingsSection: View {
     }
 
     private func propose(_ limit: HistoryLimit, deleting agreed: Int = 0) {
+        choices += 1
+        let mine = choices
         history.setLimit(limit, deleting: agreed) { change in
-            switch change {
-            case .applied:
-                if case .last(let count) = limit { customCount = count }
-                editingCustom = false
-            case .unconfirmed(let excess):
+            guard mine == choices else { return }
+            if case .unconfirmed(let excess) = change {
                 proposed = Proposal(limit: limit, excess: excess)
-            case .failed:
-                break
+            } else {
+                showLimitInForce()
             }
         }
+    }
+
+    private func showLimitInForce() {
+        if case .last(let count) = history.limit { customCount = count }
+        editingCustom = false
     }
 }
