@@ -2,6 +2,18 @@ import AppKit
 import SwiftUI
 
 @main
+enum Main {
+    /// With `history` the executable is a command: it answers and exits, and no
+    /// second copy of the app starts.
+    static func main() {
+        let arguments = CommandLine.arguments.dropFirst()
+        if arguments.first == "history" {
+            exit(HistoryCommand.run(Array(arguments.dropFirst())))
+        }
+        SottovoceApp.main()
+    }
+}
+
 struct SottovoceApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
@@ -48,6 +60,7 @@ private struct MenuBarLabel: View {
 
 private struct MenuContent: View {
     @ObservedObject private var app = AppState.shared
+    @ObservedObject private var history = DictationHistory.shared
 
     private var statusLine: String {
         switch app.phase {
@@ -67,9 +80,9 @@ private struct MenuContent: View {
 
         Divider()
 
-        if !app.history.isEmpty {
+        if !history.records.isEmpty {
             Menu("Recent Dictations") {
-                ForEach(app.history.prefix(10)) { record in
+                ForEach(history.records.prefix(10)) { record in
                     Button(preview(of: record.text)) {
                         let pasteboard = NSPasteboard.general
                         pasteboard.clearContents()
@@ -77,9 +90,8 @@ private struct MenuContent: View {
                     }
                 }
                 Divider()
-                Button("Clear History") {
-                    app.clearHistory()
-                }
+                Button("Search Dictations…") { HistoryWindow.show() }
+                Button("Clear History…") { confirmClear() }
             }
 
             Divider()
@@ -96,6 +108,17 @@ private struct MenuContent: View {
             NSApp.terminate(nil)
         }
         .keyboardShortcut("q")
+    }
+
+    private func confirmClear() {
+        let count = history.records.count
+        let alert = NSAlert()
+        alert.messageText = "Delete \(count) \(count == 1 ? "dictation" : "dictations")?"
+        alert.informativeText = "You cannot undo this."
+        alert.addButton(withTitle: "Delete").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { history.clear() }
     }
 
     /// Single-line menu label; click copies the full text to the clipboard.

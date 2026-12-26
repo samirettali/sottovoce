@@ -4,12 +4,6 @@ import Combine
 
 /// Central state machine. Everything here runs on the main thread: the hotkey
 /// tap lives on the main run loop, and audio/WebSocket callbacks hop to main.
-struct DictationRecord: Identifiable {
-    let id = UUID()
-    let text: String
-    let date: Date
-}
-
 final class AppState: ObservableObject {
     static let shared = AppState()
 
@@ -43,9 +37,6 @@ final class AppState: ObservableObject {
     @Published private(set) var recordingEndedAt: Date?
     @Published private(set) var capturingHotkey = false
     @Published private(set) var hotkeyName = ""
-    /// Last dictations, newest first. Kept in memory only — dictated text can
-    /// be sensitive, so it is never written to disk and vanishes on quit.
-    @Published private(set) var history: [DictationRecord] = []
     @Published var errorMessage: String?
 
     let hotkey = HotkeyManager()
@@ -88,6 +79,9 @@ final class AppState: ObservableObject {
 
     func bootstrap() {
         overlay = OverlayController()
+
+        DictationHistory.shared.onError = { [weak self] in self?.showError($0) }
+        DictationHistory.shared.start()
 
         hotkey.keyCode = Prefs.hotkeyKeyCode
         hotkey.onDown = { [weak self] in self?.hotkeyDown() }
@@ -356,10 +350,7 @@ final class AppState: ObservableObject {
         let didInsert = !finalText.isEmpty
         teardownSession()
         if didInsert {
-            history.insert(DictationRecord(text: finalText, date: Date()), at: 0)
-            if history.count > 20 {
-                history.removeLast(history.count - 20)
-            }
+            DictationHistory.shared.add(finalText)
             flashDone = true
             let work = DispatchWorkItem { [weak self] in self?.flashDone = false }
             flashWork = work
@@ -470,10 +461,6 @@ final class AppState: ObservableObject {
             combined += (combined.isEmpty ? "" : " ") + interimText
         }
         previewText = String(combined.suffix(120))
-    }
-
-    func clearHistory() {
-        history.removeAll()
     }
 
     // MARK: - Errors

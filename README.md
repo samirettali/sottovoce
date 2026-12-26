@@ -68,6 +68,19 @@ Dictations don't reach your clipboard unless you ask for it: pasting borrows the
 clipboard for a moment and puts back what was there, and marks the text so
 clipboard managers leave it out of their history.
 
+## History
+
+The menu keeps the last 20 dictations until you quit. Settings → General can
+keep more of them, or all of them, in an encrypted file on your Mac. Recent
+Dictations → Search Dictations… searches them.
+
+Scripts can read the saved ones through the app's executable:
+
+```sh
+/Applications/Sottovoce.app/Contents/MacOS/Sottovoce history list --json
+/Applications/Sottovoce.app/Contents/MacOS/Sottovoce history remove <id>
+```
+
 ## Development
 
 Plain SwiftPM, no Xcode project.

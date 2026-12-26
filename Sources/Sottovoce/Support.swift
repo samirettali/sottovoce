@@ -114,6 +114,7 @@ enum PrefKey {
     static let legacyInsertionMethod = "insertionMethod"
     static let keepInClipboard = "keepInClipboard"
     static let playSounds = "playSounds"
+    static let historyLimit = "historyLimit"
     static let pauseMediaWhileDictating = "pauseMediaWhileDictating"
     static let languages = "languages"
     static let transcriptionPrompt = "transcriptionPrompt"
@@ -300,6 +301,11 @@ enum Prefs {
     static var keepInClipboard: Bool {
         get { defaults.bool(forKey: PrefKey.keepInClipboard) }
         set { defaults.set(newValue, forKey: PrefKey.keepInClipboard) }
+    }
+
+    static var historyLimit: HistoryLimit {
+        get { HistoryLimit(rawValue: defaults.integer(forKey: PrefKey.historyLimit)) }
+        set { defaults.set(newValue.rawValue, forKey: PrefKey.historyLimit) }
     }
 
     static var playSounds: Bool {

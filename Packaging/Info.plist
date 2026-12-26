@@ -24,6 +24,8 @@
 	<string>7</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>SottovoceHistoryCommand</key>
+	<true/>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>

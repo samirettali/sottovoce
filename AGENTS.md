@@ -358,6 +358,25 @@ shows the current mode.
 - **API key** lives in the Keychain (service `com.samirettali.sottovoce`), not
   UserDefaults. Other prefs are UserDefaults (`hotkeyKeyCode`,
   `overlayPosition`, `insertionTiming`, `playSounds`, `languages`).
+- **Dictation history** (`DictationHistory.swift`, Settings → General): off by
+  default ("Until you quit" keeps the last 20 in memory), because dictated text
+  can be sensitive. With a limit or "Unlimited" it is one JSON file sealed with
+  AES-GCM, `~/Library/Application Support/Sottovoce/history.enc`, its key in
+  the Keychain account `history-key`.
+  - `Sottovoce history list [--json]` and `history remove <id>` are for scripts
+    and for Sottomano's `dictations` list. They are arguments of the app's own
+    executable because its signature reads the key without a prompt. Any
+    process of the user can run them: the seal protects the file, not the
+    dictations from other apps.
+  - `SottovoceHistoryCommand` in `Info.plist` says the executable knows the
+    command. A version without it would start a second copy of the app instead,
+    hence a second event tap, so Sottomano checks the key first.
+  - App and command both write, so every change reads the file again under
+    `flock`, and the command posts a distributed notification for the app to
+    reload. A file that cannot be decrypted is never written over: only Clear
+    History, or going back to "Until you quit", deletes it.
+  - The search lives in a window opened from Recent Dictations, since a menu
+    cannot hold a text field.
 - Paste insertion saves/restores the clipboard with a 0.4 s delay, every item
   in every type (`PasteboardLoan`), so a picture or a file comes back too. A
   copy made during the delay wins over the restore. `TextInserter` runs
@@ -375,7 +394,7 @@ shows the current mode.
   The borrowed clipboard also carries `org.nspasteboard.TransientType` and
   `ConcealedType` ([nspasteboard.org](https://nspasteboard.org)), so clipboard
   managers that honour them don't retain a dictation that is only passing
-  through — the same reason the Recent Dictations list is memory-only.
+  through.
   `keepInClipboard` (Settings → Output, default off) inverts this: the
   transcript is left on the clipboard and the restore is skipped, and with
   typed text `TextInserter.copy` puts it there.

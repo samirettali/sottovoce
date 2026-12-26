@@ -41,7 +41,7 @@ struct SettingsView: View {
         TabView {
             providersTab
                 .tabItem { Label("Providers", systemImage: "tablecells") }
-            Form { generalSection; permissionsSection }
+            Form { generalSection; HistorySettingsSection(); permissionsSection }
                 .formStyle(.grouped)
                 .tabItem { Label("General", systemImage: "gearshape") }
             Form { shortcutSection; inputSection; outputSection }
