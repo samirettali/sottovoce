@@ -90,10 +90,10 @@ struct HistoryFile {
     /// Throws rather than starting over when the file cannot be read: writing
     /// then would replace every dictation with the last one.
     @discardableResult
-    func update(_ change: (inout [DictationRecord]) -> Void) throws -> [DictationRecord] {
+    func update(_ change: (inout [DictationRecord]) throws -> Void) throws -> [DictationRecord] {
         try locked {
             var records = try read()
-            change(&records)
+            try change(&records)
             // A new key never replaces the one an existing file needs.
             guard let key = key(!exists) else { throw Failure.noKey }
             guard let sealed = try AES.GCM.seal(JSONEncoder().encode(records), using: key).combined else {
@@ -160,16 +160,37 @@ final class DictationHistory: ObservableObject {
     /// Posted by the `history` command after it changes the file.
     static let changedElsewhere = Notification.Name("com.samirettali.sottovoce.history-changed")
 
+    /// What became of a new limit.
+    enum LimitChange: Equatable {
+        case applied
+        /// Nothing changed: the limit deletes this many dictations, nil when the
+        /// file cannot be read and so counted, and the user has to agree first.
+        case unconfirmed(Int?)
+        case failed
+    }
+
+    private struct Unconfirmed: Error { let excess: Int? }
+
+    /// Belongs to the queue, so every change starts from what the one before it
+    /// really did. The published values are a copy for the interface.
+    private struct State {
+        var limit: HistoryLimit
+        var records: [DictationRecord] = []
+        /// Dictations a failed write left out of the file. They are in
+        /// `records` too, and go in with the next write.
+        var unsaved: [DictationRecord] = []
+    }
+
     @Published private(set) var records: [DictationRecord] = []
     @Published private(set) var limit: HistoryLimit
+    /// Changes the queue has not answered yet.
+    private(set) var pending = 0
     var onError: ((String) -> Void)?
 
     private let file: HistoryFile
     private let store: (HistoryLimit) -> Void
     private let queue = DispatchQueue(label: "com.samirettali.sottovoce.history", qos: .utility)
-    /// Dictations a failed write left out of the file. They stay on screen and
-    /// go in with the next one.
-    private var unsaved: [DictationRecord] = []
+    private var state: State
 
     init(
         file: HistoryFile = .standard,
@@ -179,6 +200,7 @@ final class DictationHistory: ObservableObject {
         self.file = file
         self.limit = limit
         self.store = store
+        state = State(limit: limit)
     }
 
     func start() {
@@ -189,82 +211,97 @@ final class DictationHistory: ObservableObject {
     }
 
     func reload() {
-        guard limit.isOnDisk else { return }
-        perform { try $0.read() }
+        perform { [file] state in
+            guard state.limit.isOnDisk else { return }
+            state.records = Self.merged(state.unsaved, try file.read())
+        }
     }
 
     func add(_ text: String) {
         let record = DictationRecord(text: text)
-        let capacity = limit.capacity
-        records = Array(([record] + records).prefix(capacity))
-        guard limit.isOnDisk else { return }
-        let new = [record] + unsaved
-        perform {
-            try $0.update { $0 = Array(Self.merged(new, $0).prefix(capacity)) }
-        } done: { error in
-            if let error {
-                // Deleted while the write was under way.
-                guard self.records.contains(record) else { return nil }
-                self.unsaved = Self.merged([record], self.unsaved)
-                return "\(error.localizedDescription) This dictation is not saved yet. Sottovoce will try again after the next one."
-            }
-            self.unsaved.removeAll { new.contains($0) }
-            return nil
+        records = Array(([record] + records).prefix(limit.capacity))
+        perform { [file] state in
+            state.records = Array(Self.merged([record], state.records).prefix(state.limit.capacity))
+            guard state.limit.isOnDisk else { return }
+            state.unsaved.insert(record, at: 0)
+            try Self.save(&state, to: file)
+        } then: { error in
+            guard let error else { return }
+            self.onError?("\(error.localizedDescription) This dictation is not saved yet. Sottovoce will try again after the next one.")
         }
     }
 
     func remove(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         records.removeAll { ids.contains($0.id) }
-        unsaved.removeAll { ids.contains($0.id) }
-        guard limit.isOnDisk else { return }
-        perform { try $0.update { $0.removeAll { ids.contains($0.id) } } }
+        perform { [file] state in
+            // These are in no file, so no failure can keep them.
+            let inMemory = Set((state.limit.isOnDisk ? state.unsaved : state.records).map(\.id)).intersection(ids)
+            state.unsaved.removeAll { inMemory.contains($0.id) }
+            state.records.removeAll { inMemory.contains($0.id) }
+            guard state.limit.isOnDisk, inMemory != ids else { return }
+            try Self.save(&state, to: file, without: ids)
+        }
     }
 
     func clear() {
         records = []
-        unsaved = []
-        perform {
-            try $0.delete()
-            return nil
+        perform { [file] state in
+            try file.delete()
+            state.records = []
+            state.unsaved = []
         }
     }
 
-    /// Hands over how many dictations moving to `newLimit` would delete, or nil
-    /// when the file cannot be read. Counted in the file: what is in memory may
-    /// be less, when the Keychain was locked at launch or an earlier
-    /// installation left the file behind.
-    func excess(over newLimit: HistoryLimit, then: @escaping (Int?) -> Void) {
-        let inMemory = records
-        queue.async { [file] in
-            let saved = try? file.read()
-            DispatchQueue.main.async {
-                then(saved.map { max(0, Self.merged(inMemory, $0).count - newLimit.capacity) })
+    /// Applies a limit unless it deletes more dictations than the user agreed
+    /// to: `.max` also accepts a file that cannot be read. They are counted in
+    /// the file, by the same access that cuts it, because memory may hold less
+    /// when the Keychain was locked at launch.
+    func setLimit(
+        _ newLimit: HistoryLimit, deleting agreed: Int = 0,
+        then: @escaping (LimitChange) -> Void = { _ in }
+    ) {
+        perform { [file, store] state in
+            guard newLimit != state.limit else { return }
+            func cut(_ all: [DictationRecord]) throws -> [DictationRecord] {
+                let excess = all.count - newLimit.capacity
+                guard excess <= agreed else { throw Unconfirmed(excess: excess) }
+                return Array(all.prefix(newLimit.capacity))
+            }
+
+            let records: [DictationRecord]
+            if newLimit.isOnDisk {
+                let new = state.limit.isOnDisk ? state.unsaved : state.records
+                records = try file.update { $0 = try cut(Self.merged(new, $0)) }
+            } else {
+                if let saved = try? file.read() {
+                    records = try cut(Self.merged(state.unsaved, saved))
+                } else {
+                    guard agreed == .max else { throw Unconfirmed(excess: nil) }
+                    records = Array(state.records.prefix(newLimit.capacity))
+                }
+                try file.delete()
+            }
+            state = State(limit: newLimit, records: records)
+            store(newLimit)
+        } then: { error in
+            switch error {
+            case nil: then(.applied)
+            case let error as Unconfirmed: then(.unconfirmed(error.excess))
+            case let error?:
+                self.onError?(error.localizedDescription)
+                then(.failed)
             }
         }
     }
 
-    func setLimit(_ newLimit: HistoryLimit) {
-        guard newLimit != limit else { return }
-        let old = limit
-        let new = old.isOnDisk ? unsaved : records
-        limit = newLimit
-        store(newLimit)
-        perform {
-            guard newLimit.isOnDisk else {
-                try $0.delete()
-                return nil
-            }
-            return try $0.update { $0 = Array(Self.merged(new, $0).prefix(newLimit.capacity)) }
-        } done: { error in
-            if error == nil {
-                self.unsaved.removeAll { new.contains($0) }
-            } else if self.limit == newLimit {
-                self.limit = old
-                self.store(old)
-            }
-            return error?.localizedDescription
+    private static func save(_ state: inout State, to file: HistoryFile, without ids: Set<UUID> = []) throws {
+        let (unsaved, capacity) = (state.unsaved, state.limit.capacity)
+        state.records = try file.update { saved in
+            saved.removeAll { ids.contains($0.id) }
+            saved = Array(merged(unsaved, saved).prefix(capacity))
         }
+        state.unsaved = []
     }
 
     /// Both lists in one, newest first.
@@ -274,33 +311,27 @@ final class DictationHistory: ObservableObject {
         return (some + others.filter { !ids.contains($0.id) }).sorted { $0.date > $1.date }
     }
 
-    /// Runs on the queue, in order, and shows what the file holds afterwards,
-    /// nil when nothing is kept there. `done` returns the error to show.
-    private func perform(
-        _ work: @escaping (HistoryFile) throws -> [DictationRecord]?,
-        done: @escaping (Error?) -> String? = { $0?.localizedDescription }
-    ) {
+    /// Runs on the queue, in order, then shows the outcome, failures included.
+    private func perform(_ work: @escaping (inout State) throws -> Void, then: ((Error?) -> Void)? = nil) {
         pending += 1
-        queue.async { [file] in
-            let result = Result { try work(file) }
+        queue.async {
+            var failure: Error?
+            do { try work(&self.state) } catch { failure = error }
+            let state = self.state
             DispatchQueue.main.async {
                 self.pending -= 1
-                switch result {
-                case .success(let saved):
-                    _ = done(nil)
-                    // A later change is already on screen and still to be
-                    // written: this answer would undo it for a moment.
-                    if self.pending == 0 {
-                        self.records = saved.map { Self.merged(self.unsaved, $0) }
-                            ?? Array(self.records.prefix(self.limit.capacity))
-                    }
-                case .failure(let error):
-                    if let message = done(error) { self.onError?(message) }
+                if self.limit != state.limit { self.limit = state.limit }
+                // A later change is already on screen and still to be made:
+                // these records would undo it for a moment.
+                if self.pending == 0 { self.records = state.records }
+                if let then {
+                    then(failure)
+                } else if let failure {
+                    self.onError?(failure.localizedDescription)
                 }
             }
         }
     }
-    private var pending = 0
 }
 
 /// `Sottovoce history …`: the history for scripts and for Sottomano. It runs in

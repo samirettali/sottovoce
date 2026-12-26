@@ -181,7 +181,9 @@ struct HistorySettingsSection: View {
             isPresented: Binding(get: { proposed != nil }, set: { if !$0 { proposed = nil } }),
             presenting: proposed
         ) { proposal in
-            Button("Delete", role: .destructive) { apply(proposal.limit) }
+            Button("Delete", role: .destructive) {
+                propose(proposal.limit, deleting: proposal.excess ?? .max)
+            }
             Button("Cancel", role: .cancel) {}
         } message: { proposal in
             Text(proposal.excess == nil
@@ -210,22 +212,17 @@ struct HistorySettingsSection: View {
         propose(.last(customCount))
     }
 
-    private func propose(_ limit: HistoryLimit) {
-        guard limit != history.limit else { return }
-        history.excess(over: limit) { excess in
-            // A file that cannot be read cannot be cut either: keeping it on
-            // disk reports the error and changes nothing.
-            if excess == 0 || (excess == nil && limit.isOnDisk) {
-                apply(limit)
-            } else {
+    private func propose(_ limit: HistoryLimit, deleting agreed: Int = 0) {
+        history.setLimit(limit, deleting: agreed) { change in
+            switch change {
+            case .applied:
+                if case .last(let count) = limit { customCount = count }
+                editingCustom = false
+            case .unconfirmed(let excess):
                 proposed = Proposal(limit: limit, excess: excess)
+            case .failed:
+                break
             }
         }
-    }
-
-    private func apply(_ limit: HistoryLimit) {
-        history.setLimit(limit)
-        if case .last(let count) = limit { customCount = count }
-        editingCustom = false
     }
 }

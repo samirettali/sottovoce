@@ -64,101 +64,178 @@ final class DictationHistoryTests: XCTestCase {
 
     // MARK: - The list the app shows
 
+    private let key = SymmetricKey(size: .bits256)
+
+    /// Refuses the key as many times as asked, then gives it.
     private final class Keychain {
-        var key: SymmetricKey?
-        init(_ key: SymmetricKey?) { self.key = key }
+        var refusals: Int
+        init(refusals: Int = 0) { self.refusals = refusals }
     }
 
     private final class Stored { var limit: HistoryLimit? }
 
-    private func history(_ keychain: Keychain, limit: HistoryLimit, stored: Stored = Stored()) -> DictationHistory {
-        DictationHistory(
-            file: HistoryFile(url: folder.appendingPathComponent("history.enc"), key: { _ in keychain.key }),
-            limit: limit,
-            store: { stored.limit = $0 }
-        )
+    private func history(
+        _ limit: HistoryLimit, keychain: Keychain = Keychain(), stored: Stored = Stored()
+    ) -> DictationHistory {
+        let file = HistoryFile(url: folder.appendingPathComponent("history.enc"), key: { [key] _ in
+            guard keychain.refusals == 0 else {
+                keychain.refusals -= 1
+                return nil
+            }
+            return key
+        })
+        return DictationHistory(file: file, limit: limit, store: { stored.limit = $0 })
     }
 
-    /// The file work is over once `excess`, last in the queue, has answered.
     private func settle(_ history: DictationHistory) {
-        _ = excess(history, over: .unlimited)
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while history.pending > 0, Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.005))
+        }
+        XCTAssertEqual(history.pending, 0)
     }
 
-    private func excess(_ history: DictationHistory, over limit: HistoryLimit) -> Int? {
-        let answered = expectation(description: "excess")
-        var result: Int?
-        history.excess(over: limit) { result = $0; answered.fulfill() }
-        wait(for: [answered], timeout: 5)
+    private func change(
+        _ history: DictationHistory, to limit: HistoryLimit, deleting agreed: Int = 0
+    ) -> DictationHistory.LimitChange? {
+        var result: DictationHistory.LimitChange?
+        history.setLimit(limit, deleting: agreed) { result = $0 }
+        settle(history)
         return result
     }
 
-    private func seed(_ key: SymmetricKey, _ texts: [String]) throws {
+    private func seed(_ count: Int) throws {
         try file(key: key).update { records in
-            records = texts.enumerated().map {
-                DictationRecord(text: $1, date: Date(timeIntervalSinceNow: -100 - Double($0)))
+            records = (0..<count).map {
+                DictationRecord(text: "old \($0)", date: Date(timeIntervalSinceNow: -100 - Double($0)))
             }
         }
     }
 
-    func testTheExcessIsCountedInTheFile() throws {
-        let key = SymmetricKey(size: .bits256)
-        try seed(key, (0..<12).map(String.init))
+    private func saved() throws -> [String] { try file(key: key).read().map(\.text) }
+
+    func testALowerLimitDeletesOnlyWhatWasAgreed() throws {
+        try seed(12)
         // Never loaded: memory is empty, as after a launch with a locked Keychain.
-        XCTAssertEqual(excess(history(Keychain(key), limit: .unlimited), over: .last(10)), 2)
-        XCTAssertNil(excess(history(Keychain(nil), limit: .unlimited), over: .last(10)))
+        let history = history(.unlimited)
+        XCTAssertEqual(change(history, to: .last(10)), .unconfirmed(2))
+        XCTAssertEqual(change(history, to: .last(10), deleting: 1), .unconfirmed(2))
+        XCTAssertEqual(try saved().count, 12)
+        XCTAssertEqual(history.limit, .unlimited)
+        XCTAssertEqual(change(history, to: .last(10), deleting: 2), .applied)
+        XCTAssertEqual(try saved().count, 10)
+        XCTAssertEqual(history.limit, .last(10))
+    }
+
+    func testRefusedLimitsLeaveNoTrace() throws {
+        try seed(12)
+        let stored = Stored()
+        let history = history(.unlimited, keychain: Keychain(refusals: 2), stored: stored)
+        var errors = 0
+        history.onError = { _ in errors += 1 }
+        history.setLimit(.last(5))
+        history.setLimit(.last(10))
+        history.add("new")
+        settle(history)
+        XCTAssertEqual(errors, 2)
+        XCTAssertEqual(history.limit, .unlimited)
+        XCTAssertNil(stored.limit)
+        XCTAssertEqual(try saved().count, 13)
+        XCTAssertEqual(history.records.count, 13)
     }
 
     func testTurningItOnKeepsAnEarlierFile() throws {
-        let key = SymmetricKey(size: .bits256)
-        try seed(key, ["old"])
-        let history = history(Keychain(key), limit: .untilQuit)
+        try seed(1)
+        let history = history(.untilQuit)
         history.add("new")
-        history.setLimit(.last(10))
-        settle(history)
-        XCTAssertEqual(try file(key: key).read().map(\.text), ["new", "old"])
-        XCTAssertEqual(history.records.map(\.text), ["new", "old"])
+        XCTAssertEqual(change(history, to: .last(10)), .applied)
+        XCTAssertEqual(try saved(), ["new", "old 0"])
+        XCTAssertEqual(history.records.map(\.text), ["new", "old 0"])
     }
 
-    func testALimitThatCannotBeAppliedIsPutBack() throws {
-        try seed(SymmetricKey(size: .bits256), ["old"])
-        let stored = Stored()
-        let history = history(Keychain(nil), limit: .untilQuit, stored: stored)
-        var errors = 0
-        history.onError = { _ in errors += 1 }
+    func testADictationMadeWhileTurningItOnFailsStaysInMemory() {
+        let history = history(.untilQuit, keychain: Keychain(refusals: 1))
         history.setLimit(.last(10))
+        history.add("new")
         settle(history)
         XCTAssertEqual(history.limit, .untilQuit)
-        XCTAssertEqual(stored.limit, .untilQuit)
-        XCTAssertEqual(errors, 1)
+        XCTAssertEqual(history.records.map(\.text), ["new"])
+        XCTAssertFalse(file(key: key).exists)
+    }
+
+    func testTurningItOffKeepsTheLastOnesInMemory() throws {
+        try seed(15)
+        let history = history(.unlimited)
+        XCTAssertEqual(change(history, to: .untilQuit), .applied)
+        XCTAssertEqual(history.records.count, 15)
+        XCTAssertFalse(file(key: key).exists)
+
+        history.add("new")
+        settle(history)
+        XCTAssertEqual(history.records.count, 16)
+    }
+
+    func testTurningItOffAsksAboutTheOthersAndAboutAFileItCannotRead() throws {
+        try seed(25)
+        XCTAssertEqual(change(history(.unlimited), to: .untilQuit), .unconfirmed(5))
+        let locked = history(.unlimited, keychain: Keychain(refusals: 3))
+        XCTAssertEqual(change(locked, to: .untilQuit), .unconfirmed(nil))
+        XCTAssertEqual(change(locked, to: .untilQuit, deleting: 5), .unconfirmed(nil))
+        XCTAssertEqual(try saved().count, 25)
+        XCTAssertEqual(change(locked, to: .untilQuit, deleting: .max), .applied)
+        XCTAssertFalse(file(key: key).exists)
+    }
+
+    func testADictationMadeWhileTurningItOffFailsIsSavedLater() throws {
+        try seed(1)
+        let manager = FileManager.default
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        let history = history(.last(10))
+        history.setLimit(.untilQuit)
+        history.add("first")
+        settle(history)
+        XCTAssertEqual(history.limit, .last(10))
+
+        try manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        history.add("second")
+        settle(history)
+        XCTAssertEqual(try saved(), ["second", "first", "old 0"])
+        XCTAssertEqual(history.records.map(\.text), ["second", "first", "old 0"])
     }
 
     func testAFailedSaveGoesInWithTheNextOne() throws {
-        let key = SymmetricKey(size: .bits256)
-        try seed(key, ["old"])
-        let keychain = Keychain(nil)
-        let history = history(keychain, limit: .last(10))
+        try seed(1)
+        let history = history(.last(10), keychain: Keychain(refusals: 1))
         history.add("first")
         settle(history)
         XCTAssertEqual(history.records.map(\.text), ["first"])
-
-        keychain.key = key
         history.reload()
         settle(history)
-        XCTAssertEqual(history.records.map(\.text), ["first", "old"])
+        XCTAssertEqual(history.records.map(\.text), ["first", "old 0"])
         history.add("second")
         settle(history)
-        XCTAssertEqual(try file(key: key).read().map(\.text), ["second", "first", "old"])
+        XCTAssertEqual(try saved(), ["second", "first", "old 0"])
     }
 
-    func testADictationMadeWhileTheFileIsDeletedStays() throws {
-        let key = SymmetricKey(size: .bits256)
-        let history = history(Keychain(key), limit: .last(10))
-        history.add("before")
+    func testAnUnsavedDictationCanBeDeletedAndASavedOneComesBackOnFailure() throws {
+        try seed(1)
+        let keychain = Keychain()
+        let history = history(.last(10), keychain: keychain)
+        history.reload()
         settle(history)
-        history.setLimit(.untilQuit)
-        history.add("after")
+        keychain.refusals = 2
+        history.add("unsaved")
         settle(history)
-        XCTAssertEqual(history.records.map(\.text), ["after", "before"])
-        XCTAssertFalse(file(key: key).exists)
+        history.remove([history.records[0].id])
+        settle(history)
+        XCTAssertEqual(history.records.map(\.text), ["old 0"])
+        history.remove([history.records[0].id])
+        settle(history)
+        XCTAssertEqual(history.records.map(\.text), ["old 0"])
+        history.remove([history.records[0].id])
+        settle(history)
+        XCTAssertEqual(history.records, [])
+        XCTAssertEqual(try saved(), [])
     }
 }
