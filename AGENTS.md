@@ -376,6 +376,9 @@ shows the current mode.
     `flock`, and the command posts a distributed notification for the app to
     reload. A file that cannot be decrypted is never written over: only Clear
     History, or going back to "Until you quit", deletes it.
+    Dictations a failed write left out stay in memory (`unsaved`) and go in
+    with the next one, and a limit that cannot be applied goes back to the
+    previous one.
   - The search lives in a window opened from Recent Dictations, since a menu
     cannot hold a text field.
 - Paste insertion saves/restores the clipboard with a 0.4 s delay, every item

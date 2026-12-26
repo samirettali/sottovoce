@@ -42,6 +42,7 @@ struct HistoryView: View {
 
     var body: some View {
         let found = history.records.filter { Self.matches($0.text, query: query) }
+        let onScreen = shown(selection, in: found)
         VStack(spacing: 0) {
             TextField("Search dictations", text: $query)
                 .textFieldStyle(.roundedBorder)
@@ -66,14 +67,18 @@ struct HistoryView: View {
                     }
                     .padding(.vertical, 3)
                 }
-                .contextMenu(forSelectionType: UUID.self) { ids in
+                .contextMenu(forSelectionType: UUID.self) { selected in
+                    let ids = shown(selected, in: found)
                     if !ids.isEmpty {
                         Button("Copy") { copy(ids) }
                         Button("Delete", role: .destructive) { history.remove(ids) }
                     }
-                } primaryAction: { copy($0) }
-                .onCopyCommand { [NSItemProvider(object: text(of: selection) as NSString)] }
-                .onDeleteCommand { history.remove(selection) }
+                } primaryAction: { copy(shown($0, in: found)) }
+                .onCopyCommand {
+                    let ids = shown(selection, in: found)
+                    return ids.isEmpty ? [] : [NSItemProvider(object: text(of: ids) as NSString)]
+                }
+                .onDeleteCommand { history.remove(shown(selection, in: found)) }
             }
 
             Divider()
@@ -81,10 +86,10 @@ struct HistoryView: View {
                 Text(copied ? "Copied" : "\(found.count) \(found.count == 1 ? "dictation" : "dictations")")
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Delete", role: .destructive) { history.remove(shown(found)) }
-                    .disabled(shown(found).isEmpty)
-                Button("Copy") { copy(shown(found)) }
-                    .disabled(shown(found).isEmpty)
+                Button("Delete", role: .destructive) { history.remove(onScreen) }
+                    .disabled(onScreen.isEmpty)
+                Button("Copy") { copy(onScreen) }
+                    .disabled(onScreen.isEmpty)
             }
             .padding(12)
         }
@@ -92,10 +97,10 @@ struct HistoryView: View {
         .onAppear { searching = true }
     }
 
-    /// The selection without the rows the search has hidden: a button must not
-    /// delete something that is not on screen.
-    private func shown(_ found: [DictationRecord]) -> Set<UUID> {
-        selection.intersection(found.map(\.id))
+    /// The selection without the rows the search has hidden, which stay in it:
+    /// nothing may delete a dictation that is not on screen.
+    private func shown(_ ids: Set<UUID>, in found: [DictationRecord]) -> Set<UUID> {
+        ids.intersection(found.map(\.id))
     }
 
     private func text(of ids: Set<UUID>) -> String {
@@ -117,7 +122,13 @@ struct HistorySettingsSection: View {
     /// Custom is open: the field shows before its number is confirmed.
     @State private var editingCustom = false
     @State private var customCount = 200
-    @State private var proposed: HistoryLimit?
+    @State private var proposed: Proposal?
+
+    private struct Proposal {
+        let limit: HistoryLimit
+        /// Nil when the file cannot be read, and so counted.
+        let excess: Int?
+    }
 
     private static let presets = [10, 25, 50, 100]
 
@@ -166,18 +177,23 @@ struct HistorySettingsSection: View {
             if case .last(let count) = history.limit { customCount = count }
         }
         .alert(
-            "Delete \(excess) \(excess == 1 ? "dictation" : "dictations")?",
+            proposalTitle,
             isPresented: Binding(get: { proposed != nil }, set: { if !$0 { proposed = nil } }),
             presenting: proposed
-        ) { limit in
-            Button("Delete", role: .destructive) { apply(limit) }
+        ) { proposal in
+            Button("Delete", role: .destructive) { apply(proposal.limit) }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("The new limit is lower than the number of saved dictations. Sottovoce will delete the oldest ones. You cannot undo this.")
+        } message: { proposal in
+            Text(proposal.excess == nil
+                ? "Sottovoce cannot read the saved dictations now, so it does not know how many there are. You cannot undo this."
+                : "The new limit is lower than the number of saved dictations. Sottovoce will delete the oldest ones. You cannot undo this.")
         }
     }
 
-    private var excess: Int { proposed.map(history.excess) ?? 0 }
+    private var proposalTitle: String {
+        guard let excess = proposed?.excess else { return "Delete all the saved dictations?" }
+        return "Delete \(excess) \(excess == 1 ? "dictation" : "dictations")?"
+    }
 
     private func select(_ choice: Choice) {
         editingCustom = choice == .custom
@@ -195,10 +211,15 @@ struct HistorySettingsSection: View {
     }
 
     private func propose(_ limit: HistoryLimit) {
-        if history.excess(over: limit) > 0 {
-            proposed = limit
-        } else {
-            apply(limit)
+        guard limit != history.limit else { return }
+        history.excess(over: limit) { excess in
+            // A file that cannot be read cannot be cut either: keeping it on
+            // disk reports the error and changes nothing.
+            if excess == 0 || (excess == nil && limit.isOnDisk) {
+                apply(limit)
+            } else {
+                proposed = Proposal(limit: limit, excess: excess)
+            }
         }
     }
 

@@ -161,11 +161,25 @@ final class DictationHistory: ObservableObject {
     static let changedElsewhere = Notification.Name("com.samirettali.sottovoce.history-changed")
 
     @Published private(set) var records: [DictationRecord] = []
-    @Published private(set) var limit = Prefs.historyLimit
+    @Published private(set) var limit: HistoryLimit
     var onError: ((String) -> Void)?
 
-    private let file = HistoryFile.standard
+    private let file: HistoryFile
+    private let store: (HistoryLimit) -> Void
     private let queue = DispatchQueue(label: "com.samirettali.sottovoce.history", qos: .utility)
+    /// Dictations a failed write left out of the file. They stay on screen and
+    /// go in with the next one.
+    private var unsaved: [DictationRecord] = []
+
+    init(
+        file: HistoryFile = .standard,
+        limit: HistoryLimit = Prefs.historyLimit,
+        store: @escaping (HistoryLimit) -> Void = { Prefs.historyLimit = $0 }
+    ) {
+        self.file = file
+        self.limit = limit
+        self.store = store
+    }
 
     func start() {
         DistributedNotificationCenter.default().addObserver(
@@ -174,7 +188,7 @@ final class DictationHistory: ObservableObject {
         reload()
     }
 
-    private func reload() {
+    func reload() {
         guard limit.isOnDisk else { return }
         perform { try $0.read() }
     }
@@ -184,64 +198,104 @@ final class DictationHistory: ObservableObject {
         let capacity = limit.capacity
         records = Array(([record] + records).prefix(capacity))
         guard limit.isOnDisk else { return }
+        let new = [record] + unsaved
         perform {
-            try $0.update { $0 = Array(([record] + $0).prefix(capacity)) }
+            try $0.update { $0 = Array(Self.merged(new, $0).prefix(capacity)) }
+        } done: { error in
+            if let error {
+                // Deleted while the write was under way.
+                guard self.records.contains(record) else { return nil }
+                self.unsaved = Self.merged([record], self.unsaved)
+                return "\(error.localizedDescription) This dictation is not saved yet. Sottovoce will try again after the next one."
+            }
+            self.unsaved.removeAll { new.contains($0) }
+            return nil
         }
     }
 
     func remove(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
         records.removeAll { ids.contains($0.id) }
+        unsaved.removeAll { ids.contains($0.id) }
         guard limit.isOnDisk else { return }
         perform { try $0.update { $0.removeAll { ids.contains($0.id) } } }
     }
 
     func clear() {
         records = []
+        unsaved = []
         perform {
             try $0.delete()
-            return []
+            return nil
         }
     }
 
-    /// Dictations that moving to `newLimit` would delete.
-    func excess(over newLimit: HistoryLimit) -> Int {
-        max(0, records.count - newLimit.capacity)
+    /// Hands over how many dictations moving to `newLimit` would delete, or nil
+    /// when the file cannot be read. Counted in the file: what is in memory may
+    /// be less, when the Keychain was locked at launch or an earlier
+    /// installation left the file behind.
+    func excess(over newLimit: HistoryLimit, then: @escaping (Int?) -> Void) {
+        let inMemory = records
+        queue.async { [file] in
+            let saved = try? file.read()
+            DispatchQueue.main.async {
+                then(saved.map { max(0, Self.merged(inMemory, $0).count - newLimit.capacity) })
+            }
+        }
     }
 
     func setLimit(_ newLimit: HistoryLimit) {
         guard newLimit != limit else { return }
-        let wasOnDisk = limit.isOnDisk
+        let old = limit
+        let new = old.isOnDisk ? unsaved : records
         limit = newLimit
-        Prefs.historyLimit = newLimit
-        records = Array(records.prefix(newLimit.capacity))
-        let kept = records
-        switch (wasOnDisk, newLimit.isOnDisk) {
-        case (_, false):
-            perform {
+        store(newLimit)
+        perform {
+            guard newLimit.isOnDisk else {
                 try $0.delete()
-                return kept
+                return nil
             }
-        case (false, true):
-            perform { try $0.update { $0 = kept } }
-        case (true, true):
-            perform { try $0.update { $0 = Array($0.prefix(newLimit.capacity)) } }
+            return try $0.update { $0 = Array(Self.merged(new, $0).prefix(newLimit.capacity)) }
+        } done: { error in
+            if error == nil {
+                self.unsaved.removeAll { new.contains($0) }
+            } else if self.limit == newLimit {
+                self.limit = old
+                self.store(old)
+            }
+            return error?.localizedDescription
         }
     }
 
-    /// Runs on the queue, in order, and shows what the file holds afterwards.
-    private func perform(_ work: @escaping (HistoryFile) throws -> [DictationRecord]) {
+    /// Both lists in one, newest first.
+    private static func merged(_ some: [DictationRecord], _ others: [DictationRecord]) -> [DictationRecord] {
+        guard !some.isEmpty else { return others }
+        let ids = Set(some.map(\.id))
+        return (some + others.filter { !ids.contains($0.id) }).sorted { $0.date > $1.date }
+    }
+
+    /// Runs on the queue, in order, and shows what the file holds afterwards,
+    /// nil when nothing is kept there. `done` returns the error to show.
+    private func perform(
+        _ work: @escaping (HistoryFile) throws -> [DictationRecord]?,
+        done: @escaping (Error?) -> String? = { $0?.localizedDescription }
+    ) {
         pending += 1
         queue.async { [file] in
             let result = Result { try work(file) }
             DispatchQueue.main.async {
                 self.pending -= 1
                 switch result {
-                case .success(let records):
+                case .success(let saved):
+                    _ = done(nil)
                     // A later change is already on screen and still to be
                     // written: this answer would undo it for a moment.
-                    if self.pending == 0 { self.records = records }
+                    if self.pending == 0 {
+                        self.records = saved.map { Self.merged(self.unsaved, $0) }
+                            ?? Array(self.records.prefix(self.limit.capacity))
+                    }
                 case .failure(let error):
-                    self.onError?(error.localizedDescription)
+                    if let message = done(error) { self.onError?(message) }
                 }
             }
         }
