@@ -47,22 +47,15 @@ shows the current mode.
 
 - **Provider abstraction**: dictation goes through the `TranscriptionSession`
   protocol. Streaming providers: OpenAI (`TranscriptionClient`, append-only
-  live deltas → typed live), Deepgram (`DeepgramClient`, nova-3 over
-  `wss://api.deepgram.com/v1/listen`, raw binary PCM frames, `Token` auth) and
-  Gemini Live (`GeminiLiveClient`, see below).
+  live deltas → typed live) and Gemini Live (`GeminiLiveClient`, see below).
   Batch providers subclass `BatchTranscriptionClient` (PCM buffered in
-  memory, WAV+multipart upload on stop, 30 min cap): Gemini
-  (`GeminiClient`, see below), Groq
-  (`whisper-large-v3-turbo`, OpenAI-compatible endpoint) and Fish Audio
-  (`POST /v1/asr`; **no realtime ASR** — their WebSocket API is TTS-only and
-  `s2.1-pro` is a TTS model; OpenRouter likewise has no realtime STT).
+  memory, transcribed on stop, 30 min cap): Gemini (`GeminiClient`, see
+  below) and the on-device one.
   Per-provider API keys are separate Keychain accounts under the same
   service. Delay and the context prompt are OpenAI-only. Keywords are one
   field sent wherever the API takes a vocabulary: OpenAI `keywords`, Gemini
-  `customVocabulary`/`custom_vocabulary` (1000 max), Deepgram `keyterm`;
-  Groq folds them into the Whisper prompt (a weak bias, not a vocabulary);
-  Parakeet scores them against the audio with a second model (see the
-  on-device provider); Fish Audio ignores them.
+  `customVocabulary`/`custom_vocabulary` (1000 max); Parakeet scores them
+  against the audio with a second model (see the on-device provider).
 - **On-device provider** (`parakeet`): Parakeet TDT 0.6B v3 on CoreML/ANE via
   [FluidAudio](https://github.com/FluidInference/FluidAudio). Chosen over
   Whisper (WhisperKit) because it beats large-v3 on accuracy at a quarter of
@@ -134,13 +127,10 @@ shows the current mode.
     - The context prompt still doesn't apply.
   - `TranscriptionProvider.requiresAPIKey` gates the Keychain check in
     `AppState.startSession` and the first-run "open Settings" nudge.
-- **Deepgram delta semantics**: interims are *revisions*, not append-only
+- **Interim semantics**: interims are *revisions*, not append-only
   deltas — they must never be typed. The protocol has a dedicated
-  `onInterim` (display-only, feeds the overlay preview); stable `is_final`
-  segments go through `onCompleted` and are inserted per phrase during
-  dictation. `finish()` sends `{"type":"CloseStream"}` and waits for the
-  final flush (`Metadata` event) or socket close. Language: `multi` unless
-  exactly one language hint is configured.
+  `onInterim` (display-only, feeds the overlay preview); stable segments go
+  through `onCompleted` and are inserted per phrase during dictation.
 
 - **Gemini 3.5 Transcribe** (added 2026-08-27, both variants of a model in
   public preview). One AI Studio key covers both, so they deliberately share
@@ -153,8 +143,8 @@ shows the current mode.
     API socket (`…GenerativeService.BidiGenerateContent?key=`, key in the
     query string, not a header). Nothing may be sent until the server answers
     the `setup` frame with `setupComplete`, so audio is queued exactly like
-    OpenAI's pre-`session.updated` buffer. Delta semantics are Deepgram's
-    under other names: `serverContent.interimInputTranscription` restates the
+    OpenAI's pre-`session.updated` buffer. Of its two
+    transcripts, `serverContent.interimInputTranscription` restates the
     segment in progress from its start (→ `onInterim`, display only) and
     `serverContent.inputTranscription` is one stable segment, per pause and
     never cumulative (→ `onCompleted`).
@@ -240,7 +230,7 @@ shows the current mode.
     text event is its own ⌘V, and two back-to-back pastes overwrite the
     clipboard before the target reads the first, so the last piece came out
     twice ("due parole. due parole.") while `process` was `push` + `flush`. Segments are not held back across each other, so a
-    phrase split by a Deepgram/Gemini pause is missed — accepted.
+    phrase split by a Gemini Live pause is missed — accepted.
   - Fillers are rules with an empty replacement: the matched words go, a
     filler that opened the text takes the next word's leading space with it,
     and one that opened a sentence hands its capital to the next word.

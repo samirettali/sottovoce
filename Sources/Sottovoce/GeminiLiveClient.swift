@@ -2,7 +2,7 @@ import Foundation
 
 /// Streaming transcription via the Gemini Live API (`gemini-3.5-transcribe-live`).
 ///
-/// Same delta semantics as Deepgram, under different names: the server sends
+/// The server sends two kinds of transcript:
 /// `interimInputTranscription` (speculative, revised while the speaker talks →
 /// display only) and `inputTranscription` (finalized segment → inserted).
 /// The socket is a general BidiGenerateContent stream, so nothing flows until

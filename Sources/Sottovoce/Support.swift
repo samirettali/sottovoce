@@ -8,10 +8,7 @@ import Security
 enum TranscriptionProvider: String, CaseIterable, Identifiable {
     case openai
     case geminiLive
-    case deepgram
     case gemini
-    case groq
-    case fishAudio
     case parakeet
 
     var id: String { rawValue }
@@ -20,10 +17,7 @@ enum TranscriptionProvider: String, CaseIterable, Identifiable {
         switch self {
         case .openai: return "OpenAI"
         case .geminiLive: return "Gemini Live"
-        case .deepgram: return "Deepgram"
         case .gemini: return "Gemini"
-        case .groq: return "Groq"
-        case .fishAudio: return "Fish Audio"
         case .parakeet: return "On-device"
         }
     }
@@ -32,10 +26,7 @@ enum TranscriptionProvider: String, CaseIterable, Identifiable {
         switch self {
         case .openai: return "OpenAI — gpt-live-transcribe (live)"
         case .geminiLive: return "Gemini — 3.5 Transcribe Live (streaming)"
-        case .deepgram: return "Deepgram — nova-3 (streaming)"
         case .gemini: return "Gemini — 3.5 Transcribe (batch)"
-        case .groq: return "Groq — Whisper large-v3 turbo (batch)"
-        case .fishAudio: return "Fish Audio — ASR (batch)"
         case .parakeet: return "On-device — Parakeet TDT v3 (offline)"
         }
     }
@@ -49,9 +40,6 @@ enum TranscriptionProvider: String, CaseIterable, Identifiable {
         // Both Gemini providers take the same AI Studio key, so they share one
         // Keychain item: entering it under either one enables both.
         case .gemini, .geminiLive: return "gemini-api-key"
-        case .deepgram: return "deepgram-api-key"
-        case .groq: return "groq-api-key"
-        case .fishAudio: return "fishaudio-api-key"
         case .parakeet: return "parakeet-unused"
         }
     }
@@ -105,39 +93,6 @@ enum TranscriptionProvider: String, CaseIterable, Identifiable {
                 contextPrompt: false,
                 delayTuning: false,
                 pricing: "$0.003/min"
-            )
-        case .deepgram:
-            return Capabilities(
-                insertion: "By phrase",
-                livePreview: true,
-                codeSwitching: true,
-                languageHints: "Multi or one",
-                keywords: true,
-                contextPrompt: false,
-                delayTuning: false,
-                pricing: "~$0.007/min"
-            )
-        case .groq:
-            return Capabilities(
-                insertion: "On stop, fast",
-                livePreview: false,
-                codeSwitching: false,
-                languageHints: "One or auto",
-                keywords: true,
-                contextPrompt: true,
-                delayTuning: false,
-                pricing: "~Free"
-            )
-        case .fishAudio:
-            return Capabilities(
-                insertion: "On stop",
-                livePreview: false,
-                codeSwitching: false,
-                languageHints: "One or auto",
-                keywords: false,
-                contextPrompt: false,
-                delayTuning: false,
-                pricing: "Credits"
             )
         case .parakeet:
             // Multilingual within its 25 European languages, but a language

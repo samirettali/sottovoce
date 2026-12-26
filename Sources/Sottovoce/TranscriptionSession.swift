@@ -5,7 +5,7 @@ import Foundation
 /// Two families of implementations:
 /// - streaming (OpenAI Realtime): live deltas while speaking, `finish()`
 ///   drains the tail;
-/// - batch (Fish Audio): audio is buffered locally and uploaded on
+/// - batch (Gemini): audio is buffered locally and uploaded on
 ///   `finish()`, so the whole transcript arrives as one completed segment.
 protocol TranscriptionSession: AnyObject {
     /// The session is ready to accept audio.
@@ -13,7 +13,7 @@ protocol TranscriptionSession: AnyObject {
     /// Incremental append-only transcript text (streaming providers only).
     var onDelta: ((String) -> Void)? { get set }
     /// Unstable preview of the utterance in progress; may be revised, so it
-    /// must only ever be displayed, never inserted (Deepgram interims).
+    /// must only ever be displayed, never inserted (Gemini Live interims).
     var onInterim: ((String) -> Void)? { get set }
     /// A finalized transcript segment.
     var onCompleted: ((String) -> Void)? { get set }

@@ -69,7 +69,7 @@ final class AppState: ObservableObject {
     /// The deltas of the current item as the provider sent them, before the
     /// vocabulary pipeline: the final transcript is compared against these.
     private var itemRaw = ""
-    /// Unstable in-progress utterance (Deepgram interims): preview only.
+    /// Unstable in-progress utterance (Gemini Live interims): preview only.
     private var interimText = ""
     /// Filler removal and replacement rules for the current session.
     private var pipeline: VocabularyPipeline?
@@ -262,26 +262,6 @@ final class AppState: ObservableObject {
                 languages: Prefs.languages,
                 keywords: Prefs.transcriptionKeywords
             )
-        case .deepgram:
-            client = DeepgramClient(
-                apiKey: key,
-                languages: Prefs.languages,
-                keywords: Prefs.transcriptionKeywords
-            )
-        case .groq:
-            // Whisper's prompt biases vocabulary, so keywords ride along here.
-            var promptParts = [composedContextPrompt()]
-            let keywords = Prefs.transcriptionKeywords
-            if !keywords.isEmpty {
-                promptParts.append("Vocabulary: " + keywords.joined(separator: ", ") + ".")
-            }
-            client = GroqClient(
-                apiKey: key,
-                language: Prefs.languages.first,
-                prompt: promptParts.filter { !$0.isEmpty }.joined(separator: " ")
-            )
-        case .fishAudio:
-            client = FishAudioClient(apiKey: key, language: Prefs.languages.first)
         case .parakeet:
             client = ParakeetClient(languageHint: Prefs.languages.first, keywords: Prefs.transcriptionKeywords)
         }

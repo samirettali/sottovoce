@@ -75,7 +75,7 @@ struct SettingsView: View {
                 .formStyle(.grouped)
                 .tabItem { Label("Overlay", systemImage: "macwindow") }
         }
-        // Wide enough for the comparison grid's seven provider columns — the
+        // Wide enough for the comparison grid's provider columns — the
         // widest cell ("Several or auto") measures 73 pt at 10 pt, so each
         // column needs ~78 pt — tall enough for the Providers tab with the
         // model row at full height.
@@ -116,9 +116,7 @@ struct SettingsView: View {
     private var keyPrompt: String {
         switch provider {
         case .openai: return "sk-…"
-        case .groq: return "gsk_…"
         case .gemini, .geminiLive: return "AIza…"
-        case .deepgram, .fishAudio: return "key…"
         case .parakeet: return ""
         }
     }
@@ -451,7 +449,7 @@ struct SettingsView: View {
         } header: {
             Text("Transcription")
         } footer: {
-            Text("Delay trades latency for accuracy (OpenAI only). Keywords (comma-separated) help with product names and acronyms — used by OpenAI, Gemini, Deepgram and Groq, and on-device once the keyword boost is downloaded; what they still get wrong, fix in Vocabulary. The context prompt goes to OpenAI and Groq. Languages: Deepgram and OpenAI handle several; Groq, Fish Audio and On-device take only the first, so leave the field empty with those for auto-detection. Changes apply from the next dictation.")
+            Text("Delay trades latency for accuracy (OpenAI only). Keywords (comma-separated) help with product names and acronyms — used by OpenAI and Gemini, and on-device once the keyword boost is downloaded; what they still get wrong, fix in Vocabulary. The context prompt goes to OpenAI only. Languages: OpenAI and Gemini handle several; On-device takes only the first, so leave the field empty with it for auto-detection. Changes apply from the next dictation.")
         }
     }
 
