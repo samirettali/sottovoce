@@ -68,13 +68,14 @@ shows the current mode.
   field sent wherever the API takes a vocabulary: OpenAI `keywords`, Gemini
   `customVocabulary`/`custom_vocabulary` (1000 max); Parakeet scores them
   against the audio with a second model (see the on-device provider).
-- **On-device provider** (`parakeet`): Parakeet TDT 0.6B v3 on CoreML/ANE via
+- **On-device provider** (`parakeet`): Parakeet Ultra on CoreML/ANE via
   [FluidAudio](https://github.com/FluidInference/FluidAudio). Chosen over
   Whisper (WhisperKit) because it beats large-v3 on accuracy at a quarter of
   the size, streams natively, and — being a transducer — doesn't hallucinate
   text during silences, which is the failure mode that matters for
-  push-to-talk. v3 (not v2) because v2 is English-only; v3 covers 25 European
-  languages including Italian. Trade-off: no CJK.
+  push-to-talk. Ultra is Parakeet TDT 0.6B v3 after more training: the same 25
+  European languages (v2 is English-only) and speed, fewer errors. Trade-off:
+  no CJK.
   - `ParakeetEngine` (actor) is a singleton that keeps the models **resident
     across dictations** — loading them costs seconds, so per-session loading
     would put that on every hotkey press. `loadTask` dedupes a dictation
@@ -87,12 +88,12 @@ shows the current mode.
     do work the user is waiting on. Cheap to over-call, `loadTask` dedupes.
   - Preloading costs far less memory than the model size suggests: CoreML
     memory-maps the weights, so the process stays around 90 MB RSS rather than
-    growing by the ~470 MB the models occupy on disk, and those pages are
+    growing by the ~620 MB the models occupy on disk, and those pages are
     evictable. For the same reason neither RSS nor `lsof` can tell you whether
     the models are resident — the files aren't held open once loaded.
     `ParakeetEngine.isLoaded` is the signal.
-  - Models are ~470 MB, cached by FluidAudio under
-    `~/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3`.
+  - Models are ~620 MB, cached by FluidAudio under
+    `~/Library/Application Support/FluidAudio/Models/parakeet-ultra`.
     That cache is **shared with any other FluidAudio app** (Hex, Spokenly,
     Voice Ink…), so it may already be populated. The download is explicit in
     Settings → Providers, never lazy on a hotkey press (it takes ~75 s cold).

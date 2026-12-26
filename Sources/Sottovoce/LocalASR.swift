@@ -1,10 +1,10 @@
 import Foundation
 import FluidAudio
 
-/// On-device transcription with Parakeet TDT 0.6B v3 (CoreML, runs on the ANE
-/// via FluidAudio).
+/// On-device transcription with Parakeet Ultra (CoreML, runs on the ANE via
+/// FluidAudio).
 ///
-/// The models are ~470 MB and live in FluidAudio's cache directory under
+/// The models are ~620 MB and live in FluidAudio's cache directory under
 /// Application Support, fetched once from Hugging Face. Loading them costs a
 /// few seconds, so this is a singleton that keeps them resident for the
 /// lifetime of the app — reloading per session would put that cost on every
@@ -12,9 +12,9 @@ import FluidAudio
 actor ParakeetEngine {
     static let shared = ParakeetEngine()
 
-    /// v3 is the multilingual export (25 European languages, Italian included);
-    /// v2 is faster but English-only.
-    private static let version: AsrModelVersion = .v3
+    /// Parakeet TDT 0.6B v3 after more training: same 25 European languages
+    /// and speed, fewer errors. v2 is English-only.
+    private static let version: AsrModelVersion = .ultra
 
     private var manager: AsrManager?
     /// In-flight load, so a dictation started while Settings is downloading
@@ -412,7 +412,7 @@ final class LocalModelStatus: ObservableObject {
 /// - the compile half of each sub-operation only ever emits 0% then 100%
 ///   (`count` is 1 per call), so a *percentage* while building is meaningless —
 ///   only the model counter carries information;
-/// - the four models are wildly uneven (the encoder is most of the ~470 MB), so
+/// - the four models are wildly uneven (the encoder is most of the ~620 MB), so
 ///   `overall` advances in lumpy quarters rather than at a steady rate.
 ///
 /// Thread-safe: the handler runs on FluidAudio's own queue.

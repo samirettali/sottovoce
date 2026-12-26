@@ -265,7 +265,7 @@ struct SettingsView: View {
             }
             .frame(height: Self.localModelRowHeight, alignment: .center)
         } footer: {
-            Text("Runs entirely on this Mac — no API key, no network, nothing leaves the machine. The model is about 470 MB and is downloaded once to Application Support. Requires Apple Silicon; it transcribes on the Neural Engine when you stop dictating.")
+            Text("Runs entirely on this Mac — no API key, no network, nothing leaves the machine. The model is about 620 MB and is downloaded once to Application Support. Requires Apple Silicon; it transcribes on the Neural Engine when you stop dictating.")
         }
     }
 
@@ -317,7 +317,7 @@ struct SettingsView: View {
         }
     }
 
-    private static let localModelName = "Parakeet TDT v3"
+    private static let localModelName = "Parakeet Ultra"
     /// Second row of the section; tall enough for the busiest state (caption
     /// line above the progress bar), reserved for all the others.
     private static let localModelRowHeight: CGFloat = 30

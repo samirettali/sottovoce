@@ -22,14 +22,14 @@ only used while you speak.
 | --- | --- | --- |
 | OpenAI | `gpt-live-transcribe`, word by word | `gpt-transcribe` |
 | Gemini | `gemini-transcribe-live-1`, phrase by phrase | `gemini-transcribe-1` |
-| On-device | not available | Parakeet TDT 0.6B v3 |
+| On-device | not available | Parakeet Ultra |
 
 With Gemini and "When you stop", a spoken instruction such as "make it more
 formal" is carried out rather than written down.
 
 The on-device provider needs no API key and no network: it runs on the Neural
 Engine and nothing leaves your Mac. It covers 25 European languages. The models
-are ~470 MB and download once from Settings → Providers; the cache is shared
+are ~620 MB and download once from Settings → Providers; the cache is shared
 with other apps built on FluidAudio, so it may already be on your machine.
 
 ## Install

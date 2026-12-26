@@ -34,7 +34,7 @@ enum TranscriptionProvider: String, CaseIterable, Identifiable {
         case (.openai, .onStop): return "gpt-transcribe"
         case (.gemini, .whileSpeaking): return "gemini-transcribe-live-1"
         case (.gemini, .onStop): return "gemini-transcribe-1"
-        case (.parakeet, _): return "Parakeet TDT v3"
+        case (.parakeet, _): return "Parakeet Ultra"
         }
     }
 

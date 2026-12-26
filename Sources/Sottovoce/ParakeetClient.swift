@@ -1,7 +1,7 @@
 import Foundation
 import FluidAudio
 
-/// On-device batch transcription with Parakeet TDT v3. Nothing leaves the
+/// On-device batch transcription with Parakeet Ultra. Nothing leaves the
 /// machine and there is no API key; audio is buffered while dictating and
 /// transcribed locally on stop (~110× realtime on Apple Silicon, so a normal
 /// dictation resolves in a fraction of a second).
