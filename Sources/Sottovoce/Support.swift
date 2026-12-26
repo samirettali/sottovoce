@@ -176,7 +176,8 @@ enum InsertionTiming: String, CaseIterable, Identifiable {
     static func migrated(provider: String?, insertionMethod: String?) -> InsertionTiming {
         switch provider {
         case "geminiLive": return .whileSpeaking
-        case "gemini": return .onStop
+        // These wrote at the end whatever the setting said.
+        case "gemini", "groq", "fishAudio": return .onStop
         default: return insertionMethod == "paste" ? .onStop : .whileSpeaking
         }
     }

@@ -14,6 +14,12 @@ final class InsertionTimingTests: XCTestCase {
         XCTAssertEqual(InsertionTiming.migrated(provider: nil, insertionMethod: nil), .whileSpeaking)
     }
 
+    /// They wrote at the end whatever the method said.
+    func testRemovedBatchProvidersKeepWritingAtTheEnd() {
+        XCTAssertEqual(InsertionTiming.migrated(provider: "groq", insertionMethod: "type"), .onStop)
+        XCTAssertEqual(InsertionTiming.migrated(provider: "fishAudio", insertionMethod: "type"), .onStop)
+    }
+
     /// Thirty minutes is what the buffer holds, 25 MB what OpenAI accepts.
     func testTheLongestDictationFitsAnOpenAIUpload() throws {
         let second = (0..<24_000).map { _ in Int16.random(in: -8_000...8_000) }.withUnsafeBytes { Data($0) }
