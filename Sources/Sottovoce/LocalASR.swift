@@ -367,9 +367,9 @@ final class LocalModelStatus: ObservableObject {
     /// Second row once installed — facts about what is on disk, rather than
     /// repeating the status from the row above.
     var readyDetail: String {
-        var parts = ["Parakeet TDT 0.6B v3", "25 languages", "Neural Engine"]
+        var parts = ["25 languages", "Neural Engine"]
         if let installedSize {
-            parts.insert(installedSize, at: 1)
+            parts.insert(installedSize, at: 0)
         }
         return parts.joined(separator: " · ")
     }
