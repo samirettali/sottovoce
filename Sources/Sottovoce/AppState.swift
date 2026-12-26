@@ -383,13 +383,14 @@ final class AppState: ObservableObject {
     }
 
     private func cancelSession() {
-        pendingTapWork?.cancel()
-        pendingTapWork = nil
         client?.cancel()
         teardownSession()
     }
 
     private func teardownSession() {
+        // Left alone, it would change the phase of a session that is over.
+        pendingTapWork?.cancel()
+        pendingTapWork = nil
         mediaPauser.resumePausedPlayers()
         audio.stop()
         client = nil
